@@ -182,16 +182,30 @@ button { border: 0; background: none; padding: 0; cursor: pointer; -webkit-tap-h
 .mat[aria-checked="true"] { background: var(--accent); color: var(--on-accent); }
 .mat[aria-checked="true"] small { color: inherit; opacity: .8; }
 
-.tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; padding: 4px; border-radius: 22px; background: var(--tile-2); }
+/* fittings: one card per fitting type, swipe sideways */
+.fit-sum { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fit-sum b { color: var(--ink); font-weight: 600; }
+.fits { display: flex; gap: 6px; margin-inline: -12px; padding-inline: 12px; overflow-x: auto; scrollbar-width: none; }
+.fits::-webkit-scrollbar { display: none; }
+.fit { flex: none; width: 126px; display: grid; gap: 2px; align-content: space-between; height: 128px; padding: 10px; border-radius: 16px; background: var(--tile-2); box-shadow: inset 0 0 0 2px transparent; }
+.fit[data-on="true"] { box-shadow: inset 0 0 0 2px var(--accent); }
+.fit-n { font-size: 14.5px; font-weight: 600; line-height: 1.15; }
+.fit-k { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.fit-row { display: grid; grid-template-columns: 40px 1fr 40px; align-items: center; text-align: center; }
+.fit-row button { width: 40px; height: 40px; border-radius: 50%; background: var(--tile); font-size: 22px; font-weight: 300; line-height: 1; }
+.fit-row button:active { background: var(--accent); color: var(--on-accent); }
+.fit-row b { font-size: 22px; font-weight: 500; font-variant-numeric: tabular-nums; }
+
+.tabs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 2px; padding: 4px; border-radius: 22px; background: var(--tile-2); }
 .tab { display: grid; gap: 1px; align-content: center; justify-items: center; min-width: 0; min-height: 50px; padding: 0 4px; border-radius: 18px; transition: background-color .15s, color .15s; }
 .tab-k { font-size: 11px; color: var(--muted); }
-.tab-v { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.tab-v { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; font-weight: 650; font-variant-numeric: tabular-nums; }
 .tab[aria-selected="true"] { background: var(--accent); color: var(--on-accent); }
 .tab[aria-selected="true"] .tab-k { color: inherit; opacity: .8; }
 
 /* ---------- info sheet ---------- */
 .sheet {
-  width: 100%; max-width: 520px; margin: auto auto 0; padding: 18px 20px calc(22px + env(safe-area-inset-bottom));
+  width: 100%; max-width: 520px; max-height: 88dvh; overflow-y: auto; margin: auto auto 0; padding: 18px 20px calc(22px + env(safe-area-inset-bottom));
   border: 0; border-radius: var(--r-lg) var(--r-lg) 0 0; background: var(--tile); color: var(--ink);
 }
 .sheet::backdrop { background: rgba(0, 0, 0, .55); }
@@ -202,6 +216,25 @@ button { border: 0; background: none; padding: 0; cursor: pointer; -webkit-tap-h
 .sheet .icon-btn { background: var(--tile-2); }
 .formula { font-family: var(--f-mono); font-size: 13px; color: var(--accent); padding: 14px; border-radius: 14px; background: var(--tile-2); overflow-x: auto; white-space: nowrap; }
 .sheet .fine { font-size: 12.5px; }
+.sheet h3 { margin: 18px 0 0; font-size: 13px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+
+/* save & share */
+.btn { min-height: 48px; padding: 0 16px; border-radius: 14px; background: var(--tile-2); font-size: 15px; font-weight: 600; white-space: nowrap; }
+.btn:active { transform: scale(.98); }
+.btn-primary { background: var(--accent); color: var(--on-accent); }
+.save-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+.save-row input { min-height: 48px; padding: 0 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--tile-2); font-size: 16px; }
+.save-row input::placeholder { color: var(--muted); }
+.share-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.sheet .share-msg { min-height: 1.4em; font-size: 13px; overflow-wrap: anywhere; }
+.saved { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; }
+.saved li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px; }
+.saved-load { display: grid; gap: 1px; min-height: 56px; padding: 8px 14px; border-radius: 14px; background: var(--tile-2); text-align: left; }
+.saved-load b { font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.saved-load span { font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.saved .empty { display: block; padding: 4px 0; font-size: 14px; color: var(--muted); }
+
+.report { display: none; }
 
 /* ---------- wider screens: result left, controls right ---------- */
 @media (min-width: 900px) {
@@ -215,3 +248,18 @@ button { border: 0; background: none; padding: 0; cursor: pointer; -webkit-tap-h
 }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+/* ---------- print / save as PDF: a one-page summary instead of the app ---------- */
+@media print {
+  body { background: #fff; color: #000; }
+  .app, dialog { display: none !important; }
+  .report { display: block; padding: 8mm; font-size: 11pt; line-height: 1.45; }
+  .report h1 { font-size: 18pt; margin-bottom: 2pt; }
+  .report .meta { color: #444; margin-bottom: 12pt; }
+  .report h2 { font-size: 11pt; margin: 14pt 0 4pt; text-transform: uppercase; letter-spacing: .05em; color: #444; }
+  .report table { width: 100%; border-collapse: collapse; }
+  .report th, .report td { padding: 5pt 0; border-bottom: .5pt solid #bbb; text-align: left; font-weight: normal; }
+  .report td { text-align: right; font-variant-numeric: tabular-nums; }
+  .report .verdict { margin-top: 12pt; padding: 8pt 10pt; border: 1pt solid #000; font-weight: 600; }
+  .report .fine { margin-top: 14pt; font-size: 9pt; color: #444; }
+}

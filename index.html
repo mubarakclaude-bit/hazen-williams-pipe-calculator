@@ -17,6 +17,9 @@
         <h1>Pipe calculator</h1>
       </div>
       <div class="bar-actions">
+        <button type="button" class="icon-btn" data-save-open aria-label="Save and share">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4M8 8l4-4 4 4" /><path d="M5 12v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6" /></svg>
+        </button>
         <button type="button" class="icon-btn" data-info aria-label="How this is calculated">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 11v6M12 7.5v.5" /></svg>
         </button>
@@ -53,9 +56,9 @@
         </div>
 
         <dl class="strip">
-          <div><dt>Head loss</dt><dd><b data-r="hf">0.00</b> m</dd></div>
-          <div><dt>Per 100 m</dt><dd><b data-r="hf100">0.00</b> m</dd></div>
-          <div><dt>Pressure drop</dt><dd><b data-r="bar">0.00</b> bar</dd></div>
+          <div><dt>Pipe loss</dt><dd><b data-r="hf">0.00</b> m</dd></div>
+          <div><dt>Fittings</dt><dd><b data-r="hm">0.00</b> m</dd></div>
+          <div><dt>Total drop</dt><dd><b data-r="bar">0.00</b> bar</dd></div>
         </dl>
       </section>
     </main>
@@ -83,11 +86,17 @@
         <div class="mats" data-materials role="radiogroup" aria-label="Pipe material"></div>
       </div>
 
+      <div class="panel" data-panel="fit" hidden>
+        <p class="fit-sum" data-fit-sum aria-live="polite"></p>
+        <div class="fits" data-fittings role="group" aria-label="Fittings on this segment"></div>
+      </div>
+
       <div class="tabs" role="tablist" aria-label="Input to adjust">
         <button type="button" role="tab" class="tab" data-tab="q"><span class="tab-k">Flow</span><span class="tab-v" data-tab-v="q"></span></button>
         <button type="button" role="tab" class="tab" data-tab="d"><span class="tab-k">Diameter</span><span class="tab-v" data-tab-v="d"></span></button>
         <button type="button" role="tab" class="tab" data-tab="l"><span class="tab-k">Length</span><span class="tab-v" data-tab-v="l"></span></button>
         <button type="button" role="tab" class="tab" data-tab="m"><span class="tab-k">Material</span><span class="tab-v" data-tab-v="m"></span></button>
+        <button type="button" role="tab" class="tab" data-tab="f"><span class="tab-k">Fittings</span><span class="tab-v" data-tab-v="f"></span></button>
       </div>
     </section>
   </div>
@@ -95,16 +104,41 @@
   <dialog class="sheet" data-sheet aria-labelledby="sheet-title">
     <div class="sheet-head">
       <h2 id="sheet-title">How this is calculated</h2>
-      <button type="button" class="icon-btn" data-sheet-close aria-label="Close">
+      <button type="button" class="icon-btn" data-close aria-label="Close">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
       </button>
     </div>
     <div class="formula" aria-label="Hazen-Williams formula">h<sub>f</sub> = 10.67 · L · Q<sup>1.852</sup> / (C<sup>1.852</sup> · D<sup>4.87</sup>)</div>
     <p data-subst></p>
     <p>Velocity is flow divided by the pipe's bore area. Pressure drop is head loss × 0.0981 bar per metre of water.</p>
+    <p>Each fitting adds K × v² / 2g of head loss, where K is a typical resistance factor for that fitting. The K values here are textbook figures for fully open valves; use the manufacturer's value when you have it.</p>
     <p>The velocity scale marks 0.3, 1.5 and 2.0 m/s. Below 0.3 the pipe is likely oversized; above 1.5 is over the usual guideline for irrigation mains; above 2.0 risks surge and water hammer.</p>
     <p class="fine">Indicative only. Final sizing should be confirmed per project in design software.</p>
   </dialog>
+
+  <dialog class="sheet" data-save-sheet aria-labelledby="save-title">
+    <div class="sheet-head">
+      <h2 id="save-title">Save &amp; share</h2>
+      <button type="button" class="icon-btn" data-close aria-label="Close">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+      </button>
+    </div>
+    <form class="save-row" data-save-form>
+      <input type="text" data-name maxlength="40" placeholder="Segment name, e.g. Mainline A" aria-label="Segment name" autocomplete="off" />
+      <button type="submit" class="btn btn-primary">Save</button>
+    </form>
+    <div class="share-row">
+      <button type="button" class="btn" data-share="link">Share link</button>
+      <button type="button" class="btn" data-share="wa">WhatsApp</button>
+      <button type="button" class="btn" data-share="pdf">PDF</button>
+    </div>
+    <p class="share-msg" data-share-msg aria-live="polite"></p>
+    <h3>Saved segments</h3>
+    <ul class="saved" data-saved></ul>
+  </dialog>
+
+  <!-- printed / saved as PDF; hidden on screen -->
+  <section class="report" data-report aria-hidden="true"></section>
 
   <script src="calculator.js"></script>
 </body>
