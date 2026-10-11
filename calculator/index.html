@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0a0e15" media="(prefers-color-scheme: dark)" />
+  <meta name="theme-color" content="#edf1f6" media="(prefers-color-scheme: light)" />
+  <title>Hazen–Williams pipe calculator</title>
+  <meta name="description" content="Live Hazen–Williams calculator: head loss, velocity and pressure drop for a pipe segment from flow, diameter, length and material." />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body data-state="ok">
+  <div class="app">
+    <header class="bar">
+      <div>
+        <p class="kicker">Hazen–Williams</p>
+        <h1>Pipe calculator</h1>
+      </div>
+      <div class="bar-actions">
+        <button type="button" class="icon-btn" data-save-open aria-label="Save and share">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4M8 8l4-4 4 4" /><path d="M5 12v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6" /></svg>
+        </button>
+        <button type="button" class="icon-btn" data-info aria-label="How this is calculated">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 11v6M12 7.5v.5" /></svg>
+        </button>
+        <button type="button" class="icon-btn" data-reset aria-label="Reset to defaults">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5v5h5" /><path d="M5.5 14a7 7 0 1 0 1.4-7.2L4 10" /></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- result: one card, always fully on screen -->
+    <main class="main">
+      <section class="hero" aria-label="Result">
+        <div class="hero-head">
+          <div>
+            <p class="tile-k">Velocity</p>
+            <p class="status" aria-live="polite"><strong data-status>Good</strong> <span data-reason></span></p>
+          </div>
+          <button type="button" class="try" data-suggest hidden></button>
+        </div>
+
+        <p class="big"><span data-r="v">0.00</span><small>m/s</small></p>
+
+        <div class="scale" aria-hidden="true">
+          <div class="scale-bar">
+            <i class="z z-low"></i><i class="z z-ok"></i><i class="z z-warn"></i><i class="z z-bad"></i>
+            <span class="scale-mark" data-mark></span>
+          </div>
+          <div class="scale-ticks"><span style="left:10%">0.3</span><span style="left:50%">1.5</span><span style="left:66.67%">2.0</span></div>
+        </div>
+
+        <div class="pipe">
+          <div class="pipe-cap"><span>Inlet</span><span data-loss>Outlet</span></div>
+          <canvas data-pipe-viz aria-hidden="true"></canvas>
+        </div>
+
+        <dl class="strip">
+          <div><dt>Pipe loss</dt><dd><b data-r="hf">0.00</b> m</dd></div>
+          <div><dt>Fittings</dt><dd><b data-r="hm">0.00</b> m</dd></div>
+          <div><dt>Total drop</dt><dd><b data-r="bar">0.00</b> bar</dd></div>
+        </dl>
+      </section>
+    </main>
+
+    <!-- controls: everything within thumb reach -->
+    <section class="dock" aria-label="Pipe inputs">
+      <div class="panel" data-panel="num">
+        <div class="value-row">
+          <button type="button" class="round" data-step="-1" aria-label="Decrease">−</button>
+          <label class="value">
+            <span class="sr" data-value-label>Flow rate</span>
+            <input type="number" inputmode="decimal" data-value />
+            <span class="value-unit" data-unit>m³/h</span>
+          </label>
+          <button type="button" class="round" data-step="1" aria-label="Increase">+</button>
+        </div>
+        <div class="ruler-wrap">
+          <div class="ruler" data-ruler role="slider" tabindex="0"><div class="ruler-track" data-track></div></div>
+          <i class="needle" aria-hidden="true"></i>
+        </div>
+        <div class="presets" data-presets role="group" aria-label="Quick values"></div>
+      </div>
+
+      <div class="panel" data-panel="mat" hidden>
+        <div class="mats" data-materials role="radiogroup" aria-label="Pipe material"></div>
+      </div>
+
+      <div class="panel" data-panel="fit" hidden>
+        <p class="fit-sum" data-fit-sum aria-live="polite"></p>
+        <div class="fits" data-fittings role="group" aria-label="Fittings on this segment"></div>
+      </div>
+
+      <div class="tabs" role="tablist" aria-label="Input to adjust">
+        <button type="button" role="tab" class="tab" data-tab="q"><span class="tab-k">Flow</span><span class="tab-v" data-tab-v="q"></span></button>
+        <button type="button" role="tab" class="tab" data-tab="d"><span class="tab-k">Diameter</span><span class="tab-v" data-tab-v="d"></span></button>
+        <button type="button" role="tab" class="tab" data-tab="l"><span class="tab-k">Length</span><span class="tab-v" data-tab-v="l"></span></button>
+        <button type="button" role="tab" class="tab" data-tab="m"><span class="tab-k">Material</span><span class="tab-v" data-tab-v="m"></span></button>
+        <button type="button" role="tab" class="tab" data-tab="f"><span class="tab-k">Fittings</span><span class="tab-v" data-tab-v="f"></span></button>
+      </div>
+    </section>
+  </div>
+
+  <dialog class="sheet" data-sheet aria-labelledby="sheet-title">
+    <div class="sheet-head">
+      <h2 id="sheet-title">How this is calculated</h2>
+      <button type="button" class="icon-btn" data-close aria-label="Close">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+      </button>
+    </div>
+    <div class="formula" aria-label="Hazen-Williams formula">h<sub>f</sub> = 10.67 · L · Q<sup>1.852</sup> / (C<sup>1.852</sup> · D<sup>4.87</sup>)</div>
+    <p data-subst></p>
+    <p>Velocity is flow divided by the pipe's bore area. Pressure drop is head loss × 0.0981 bar per metre of water.</p>
+    <p>Each fitting adds K × v² / 2g of head loss, where K is a typical resistance factor for that fitting. The K values here are textbook figures for fully open valves; use the manufacturer's value when you have it.</p>
+    <p>The velocity scale marks 0.3, 1.5 and 2.0 m/s. Below 0.3 the pipe is likely oversized; above 1.5 is over the usual guideline for irrigation mains; above 2.0 risks surge and water hammer.</p>
+    <p class="fine">Indicative only. Final sizing should be confirmed per project in design software.</p>
+  </dialog>
+
+  <dialog class="sheet" data-save-sheet aria-labelledby="save-title">
+    <div class="sheet-head">
+      <h2 id="save-title">Save &amp; share</h2>
+      <button type="button" class="icon-btn" data-close aria-label="Close">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+      </button>
+    </div>
+    <form class="save-row" data-save-form>
+      <input type="text" data-name maxlength="40" placeholder="Segment name, e.g. Mainline A" aria-label="Segment name" autocomplete="off" />
+      <button type="submit" class="btn btn-primary">Save</button>
+    </form>
+    <div class="share-row">
+      <button type="button" class="btn" data-share="link">Share link</button>
+      <button type="button" class="btn" data-share="wa">WhatsApp</button>
+      <button type="button" class="btn" data-share="pdf">PDF</button>
+    </div>
+    <p class="share-msg" data-share-msg aria-live="polite"></p>
+    <h3>Saved segments</h3>
+    <ul class="saved" data-saved></ul>
+  </dialog>
+
+  <!-- printed / saved as PDF; hidden on screen -->
+  <section class="report" data-report aria-hidden="true"></section>
+
+  <script src="calculator.js"></script>
+</body>
+</html>

@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0a0e15" media="(prefers-color-scheme: dark)" />
+  <meta name="theme-color" content="#edf1f6" media="(prefers-color-scheme: light)" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Hazen 3D" />
+  <title>Hazen 3D — irrigation pipe network</title>
+  <meta name="description" content="Build an irrigation pipe network in 3D and see live velocity and pressure in every pipe and fitting." />
+  <link rel="stylesheet" href="styles.css" />
+  <script type="importmap">
+    { "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.min.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+    } }
+  </script>
+</head>
+<body data-state="ok">
+  <div class="app">
+    <header class="bar">
+      <button type="button" class="title" data-project-open aria-label="Project: save, open and share">
+        <span class="kicker">Hazen 3D · Beta</span>
+        <span class="title-name" data-title>Untitled project</span>
+      </button>
+      <div class="bar-actions">
+        <button type="button" class="icon-btn" data-undo aria-label="Undo" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5v5h5" /><path d="M5.5 14a7 7 0 1 0 1.4-7.2L4 10" /></svg>
+        </button>
+        <button type="button" class="icon-btn" data-theme-btn data-dark="true" aria-label="Switch between dark and light">
+          <svg class="i-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4" /><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4" /></svg>
+          <svg class="i-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z" /></svg>
+        </button>
+        <button type="button" class="icon-btn" data-project-open aria-label="Save and share">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4M8 8l4-4 4 4" /><path d="M5 12v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6" /></svg>
+        </button>
+        <button type="button" class="icon-btn" data-info aria-label="How this is calculated">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 11v6M12 7.5v.5" /></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- the network: a 3D space you can slide, turn and zoom -->
+    <main class="stage" data-stage>
+      <canvas data-view aria-label="3D view of the pipe network"></canvas>
+      <div class="labels" data-labels aria-hidden="true"></div>
+
+      <dl class="hud">
+        <div><dt>Flow</dt><dd><b data-h="q">0</b> m³/h</dd></div>
+        <div><dt>Pump</dt><dd><b data-h="p">0</b> bar</dd></div>
+        <div data-hs="low"><dt>Min outlet</dt><dd><b data-h="low">0</b> bar</dd></div>
+        <div data-hs="fast"><dt>Max speed</dt><dd><b data-h="fast">0</b> m/s</dd></div>
+      </dl>
+
+      <div class="tools" role="group" aria-label="View">
+        <button type="button" class="icon-btn" data-view-btn="in" aria-label="Zoom in"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg></button>
+        <button type="button" class="icon-btn" data-view-btn="out" aria-label="Zoom out"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14" /></svg></button>
+        <button type="button" class="icon-btn" data-view-btn="fit" aria-label="Show the whole network"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg></button>
+        <button type="button" class="icon-btn" data-view-btn="turn" aria-pressed="false" aria-label="Drag turns the view"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6" /><path d="M20 4v4h-4" /></svg></button>
+        <button type="button" class="icon-btn" data-view-btn="labels" aria-pressed="false" aria-label="Show the readout on every part"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h7l9 9-6 6-10-9z" /><path d="M8.5 9v.01" /></svg></button>
+        <button type="button" class="icon-btn" data-view-btn="plan" aria-pressed="false" aria-label="Plan view from above"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7l8-4 8 4-8 4z" /><path d="M4 12l8 4 8-4M4 17l8 4 8-4" /></svg></button>
+      </div>
+
+      <div class="modes">
+        <div class="seg" role="radiogroup" aria-label="Colour the pipes by">
+          <button type="button" role="radio" data-mode="pressure" aria-checked="true">Pressure</button>
+          <button type="button" role="radio" data-mode="velocity" aria-checked="false">Velocity</button>
+          <button type="button" role="radio" data-mode="material" aria-checked="false">Material</button>
+        </div>
+        <p class="legend" data-legend></p>
+      </div>
+
+      <p class="hint" data-hint hidden></p>
+      <p class="fail" data-fail hidden>The 3D view could not start. It needs an internet connection to load, and a browser with WebGL.</p>
+    </main>
+
+    <!-- controls: the selected part, and what to connect next -->
+    <section class="dock" aria-label="Selected part">
+      <button type="button" class="grab" data-grab aria-expanded="true" aria-label="Show or hide the controls"><i></i></button>
+      <div class="sel">
+        <div class="sel-text">
+          <p class="sel-title" data-sel-title>Pump</p>
+          <p class="status" aria-live="polite"><strong data-status>Good</strong> <span data-reason></span></p>
+        </div>
+        <button type="button" class="try" data-suggest hidden></button>
+        <button type="button" class="icon-btn" data-delete aria-label="Remove this part" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12" /></svg>
+        </button>
+      </div>
+
+      <div class="panel" data-panel="num" hidden>
+        <div class="value-row">
+          <button type="button" class="round" data-step="-1" aria-label="Decrease">−</button>
+          <label class="value">
+            <span class="sr" data-value-label>Value</span>
+            <input type="number" inputmode="decimal" data-value />
+            <span class="value-unit" data-unit></span>
+          </label>
+          <button type="button" class="round" data-step="1" aria-label="Increase">+</button>
+        </div>
+        <div class="ruler-wrap">
+          <div class="ruler" data-ruler role="slider" tabindex="0"><div class="ruler-track" data-track></div></div>
+          <i class="needle" aria-hidden="true"></i>
+        </div>
+        <div class="presets" data-presets role="group" aria-label="Quick values"></div>
+      </div>
+
+      <div class="panel" data-panel="choice" hidden>
+        <div class="mats" data-choices role="radiogroup"></div>
+      </div>
+
+      <div class="panel" data-panel="add" hidden>
+        <p class="fit-sum" data-add-sum></p>
+        <div class="fits" data-add role="group" aria-label="Part to connect next"></div>
+      </div>
+
+      <div class="panel" data-panel="out" hidden>
+        <p class="fit-sum" data-out-sum></p>
+        <div class="fits" data-out role="group" aria-label="Water outlet to fit"></div>
+      </div>
+
+      <div class="panel" data-panel="note" hidden>
+        <p class="note">This end is closed, so no water flows into this run. Remove the cap to connect more parts here.</p>
+      </div>
+
+      <div class="tabs" data-tabs role="tablist" aria-label="What to adjust"></div>
+    </section>
+  </div>
+
+  <dialog class="sheet" data-sheet aria-labelledby="sheet-title">
+    <div class="sheet-head">
+      <h2 id="sheet-title">How this is calculated</h2>
+      <button type="button" class="icon-btn" data-close aria-label="Close">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+      </button>
+    </div>
+    <div class="formula" aria-label="Hazen-Williams formula">h<sub>f</sub> = 10.67 · L · Q<sup>1.852</sup> / (C<sup>1.852</sup> · D<sup>4.87</sup>)</div>
+    <p>Pressure starts at the pump and is followed downstream through every part. Each pipe loses the Hazen–Williams friction head above; each fitting loses K × v² / 2g at the bore of the pipe it sits on. One metre of head is 0.0981 bar.</p>
+    <p>Height counts: a pipe that runs up loses 0.0981 bar for every metre it climbs, and a pipe that runs down gains it back.</p>
+    <p>Until a water outlet is fitted, the pump's flow is pushed through the network and shared out at each tee, so you can size the pipes. Once the first sprinkler, bubbler, drip line or fogger is on, every outlet takes what its pressure gives it and each pipe carries the sum of what is downstream. Open ends are then dry, and the pump flow you set is the most the pump can give.</p>
+    <p>An outlet's flow follows q = q₀ · (P / P₀)<sup>0.5</sup> and its throw r₀ · (P / P₀)<sup>0.4</sup>, from typical catalogue figures at the rated pressure P₀. Bubblers and drip emitters are pressure-compensating: they hold their flow from their minimum pressure upwards. The application rate shown for sprinklers is at head-to-head square spacing. A drip line also loses pressure along its own length.</p>
+    <h3>What the colours mean</h3>
+    <ul class="key">
+      <li><i style="--c:var(--accent)"></i><span><b>Pressure view:</b> blue is the full pump pressure, through green and amber to red where none is left. A pipe fades from one colour to the next as it loses pressure.</span></li>
+      <li><i style="--c:var(--ok)"></i><span><b>Velocity view, green:</b> 0.3 to 1.5 m/s, the working range.</span></li>
+      <li><i style="--c:var(--warn)"></i><span><b>Amber:</b> slower than 0.3 m/s (pipe oversized) or faster than 1.5 m/s.</span></li>
+      <li><i style="--c:var(--bad)"></i><span><b>Red:</b> faster than 2 m/s, or no pressure left.</span></li>
+      <li><i style="--c:var(--muted)"></i><span><b>Grey:</b> no water is moving there.</span></li>
+      <li><i style="--c:var(--ink)"></i><span><b>Material view:</b> the pipe wall takes the colour of its material.</span></li>
+    </ul>
+    <p>The same green, amber and red are used for the dot on each readout, the outlet markers and the status line under the 3D view. The dots inside a pipe are the water: they run the way it flows and move faster as it speeds up. An empty pipe has no dots. Water pours from any end left open while it still has flow.</p>
+    <p>Velocity is flow divided by bore area. Below 0.3 m/s the pipe is likely oversized; above 1.5 m/s is over the usual guideline for irrigation mains; above 2.0 m/s risks surge and water hammer. Outlets under 1 bar are flagged as low.</p>
+    <p>The 3D picture is a schematic: lengths are compressed and bores exaggerated so short and long runs are both readable. The numbers use the real lengths.</p>
+    <p class="fine">Indicative only. K values are textbook figures for fully open valves. Final sizing should be confirmed per project in design software.</p>
+  </dialog>
+
+  <dialog class="sheet" data-project-sheet aria-labelledby="project-title">
+    <div class="sheet-head">
+      <h2 id="project-title">Project</h2>
+      <button type="button" class="icon-btn" data-close aria-label="Close">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+      </button>
+    </div>
+    <form class="save-row" data-save-form>
+      <input type="text" data-name maxlength="40" placeholder="Project name, e.g. Villa 12 garden" aria-label="Project name" autocomplete="off" />
+      <button type="submit" class="btn btn-primary">Save</button>
+    </form>
+    <div class="share-row">
+      <button type="button" class="btn" data-share="link">Share link</button>
+      <button type="button" class="btn" data-share="pdf">PDF report</button>
+      <button type="button" class="btn" data-share="new">New project</button>
+    </div>
+    <p class="share-msg" data-share-msg aria-live="polite"></p>
+    <h3>Saved projects</h3>
+    <ul class="saved" data-saved></ul>
+  </dialog>
+
+  <!-- printed / saved as PDF; hidden on screen -->
+  <section class="report" data-report aria-hidden="true"></section>
+
+  <script type="module" src="app.js" onerror="document.querySelector('[data-fail]').hidden = false"></script>
+</body>
+</html>
