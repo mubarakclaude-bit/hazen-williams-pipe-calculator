@@ -555,10 +555,11 @@ function rebuild() {
   if (pumpDrawn !== proj.src.pump) buildPump();
   empty(net);
   streams = []; pulse = null;
+  const put = (meshes) => { if (meshes.length) net.add(...meshes); };   // some parts have nothing to draw: a dry outlet wets no ground
   for (const o of res.order) {
-    net.add(...shapes(o, 0));
+    put(shapes(o, 0));
     if (o.dev) {
-      net.add(...wetted(o));
+      put(wetted(o));
       if (o.kind === 'bubbler' && o.dev.q > 0) {             // the bubbling dome over the head
         const foam = new THREE.Mesh(new THREE.SphereGeometry(0.2, 18, 12), new THREE.MeshStandardMaterial({ color: 0xffffff, transparent: true, opacity: 0.75, roughness: 0.9 }));
         foam.position.set(o.base[0], o.base[1] + HEAD.bubbler + 0.05, o.base[2]);
@@ -566,9 +567,9 @@ function rebuild() {
         net.add(foam);
       }
     }
-    if (sel.t === 'part' && sel.id === o.part.id) net.add(...shapes(o, 0.05, halo));
+    if (sel.t === 'part' && sel.id === o.part.id) put(shapes(o, 0.05, halo));
   }
-  net.add(...profileWall());
+  put(profileWall());
   waterworks();
   // every open end is an outlet, and the place the next part connects
   for (const e of res.ends) {
