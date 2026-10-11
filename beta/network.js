@@ -10,8 +10,7 @@ export const SIZES = [16, 20, 25, 32, 40, 50, 63, 75, 90, 110, 125, 140, 160, 20
 const stops = (...runs) => runs.flatMap(([from, to, step], i) => Array.from({ length: Math.round((to - from) / step) + (i === runs.length - 1 ? 1 : 0) }, (_, k) => Number((from + k * step).toFixed(2))));
 
 export const FIELDS = {
-  q: { label: 'Pump flow', unit: 'm³/h', min: 0.5, max: 120, step: 0.5, def: 12, dec: 1, major: 5, presets: [2, 5, 10, 15, 20, 30, 50, 80, 120] },
-  p: { label: 'Pump pressure', unit: 'bar', min: 0.5, max: 12, step: 0.1, def: 4, dec: 1, major: 1, presets: [2, 3, 4, 5, 6, 8, 10] },
+  q: { label: 'Design flow', unit: 'm³/h', min: 0.5, max: 120, step: 0.5, def: 12, dec: 1, major: 5, presets: [2, 5, 10, 15, 20, 30, 50, 80, 120] },
   // length can be typed to the nearest 0.1 m; the ruler is fine near zero and coarser further up
   l: { label: 'Pipe length', unit: 'm', min: 0.1, max: 1000, step: 0.1, def: 10, dec: 1, plain: true, presets: [0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500],
        scale: stops([0.1, 2, 0.1], [2, 10, 0.5], [10, 100, 1], [100, 1000, 10]), marks: [0.1, 0.5, 1, 1.5, 2, 3, 4, 5, 6, 7, 8, 9, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000] },
@@ -20,6 +19,24 @@ export const FIELDS = {
   dl: { label: 'Drip line length', unit: 'm', min: 5, max: 300, step: 1, def: 50, dec: 0, major: 10, presets: [10, 20, 30, 50, 80, 100, 150] },
   share: { label: 'Flow to the branch', unit: '%', min: 0, max: 100, step: 1, def: 50, dec: 0, major: 10, presets: [10, 25, 33, 50, 67, 75, 90] },
 };
+
+/* Pumps come in market sizes, each with its own delivery size and its own curve: the pressure it gives falls as it is
+   asked for more flow. h0 is the head with the outlet shut (m), and the curve runs down to `end` metres at qmax (m³/h):
+   head = h0 − (h0 − end) · (Q / qmax)². These are typical figures for centrifugal monoblock pumps; a real project
+   should use the chart of the pump being installed. */
+export const PUMPS = [
+  { name: '0.5 HP', kw: 0.37, out: 25, inch: '1″', h0: 24, end: 8, qmax: 4.5 },
+  { name: '1 HP', kw: 0.75, out: 25, inch: '1″', h0: 32, end: 10, qmax: 7 },
+  { name: '1.5 HP', kw: 1.1, out: 40, inch: '1½″', h0: 34, end: 12, qmax: 12 },
+  { name: '2 HP', kw: 1.5, out: 50, inch: '2″', h0: 36, end: 14, qmax: 17 },
+  { name: '3 HP', kw: 2.2, out: 50, inch: '2″', h0: 40, end: 15, qmax: 24 },
+  { name: '5 HP', kw: 3.7, out: 65, inch: '2½″', h0: 31, end: 16, qmax: 51.5 },
+  { name: '7.5 HP', kw: 5.5, out: 80, inch: '3″', h0: 38, end: 18, qmax: 60 },
+  { name: '10 HP', kw: 7.5, out: 80, inch: '3″', h0: 44, end: 20, qmax: 75 },
+];
+const PUMP_DEFAULT = 4;
+// head in metres that pump `i` gives at flow q; past the end of its curve it keeps falling, down to nothing
+export const pumpHead = (i, q) => { const p = PUMPS[i]; return Math.max(0, p.h0 - (p.h0 - p.end) * (q / p.qmax) ** 2); };
 
 export const MATERIALS = [
   { name: 'PVC / uPVC', short: 'PVC', C: 150, color: '#dde3e8' },
@@ -70,31 +87,34 @@ for (const [kind, dev] of Object.entries(OUTLETS)) KINDS[kind] = { name: dev.nam
 export const ARCS = [360, 180, 90];
 export const GAPS = [20, 30, 40, 50, 100];        // drip emitter spacing, cm
 const DRIP_BORE = 13.6;                            // mm, inside a 16 mm drip line
-const OUTLET_DEFAULTS = (kind) => { const dev = KINDS[kind].dev; return { size: dev.def, ...(dev.arc ? { arc: 360 } : {}), ...(dev.line ? { dl: FIELDS.dl.def, gap: 30, bury: 0 } : {}) }; };
+const OUTLET_DEFAULTS = (kind) => { const dev = KINDS[kind].dev; return { size: dev.def, reg: 0, ...(dev.arc ? { arc: 360 } : {}), ...(dev.line ? { dl: FIELDS.dl.def, gap: 30, bury: 0 } : {}) }; };
+// the least pressure an outlet should be designed for: its rated pressure, or for one that holds its flow, where that begins
+export const wants = (kind) => { const dev = KINDS[kind].dev; return dev.pc ? dev.pmin : dev.p0; };
 
-// what an outlet does with `bar` at its inlet
-export function outletAt(part, bar) {
+// what an outlet does with `inlet` bar reaching it; a regulator, if fitted, holds what it sees down to its rated pressure
+export function outletAt(part, inlet) {
   const dev = KINDS[part.kind].dev, size = dev.sizes[part.size];
+  const bar = part.reg ? Math.min(inlet, dev.p0) : inlet, reg = !!part.reg && inlet > dev.p0;
   const arc = dev.arc ? part.arc : 360, share = arc / 360;
   if (dev.line) {
     const n = Math.max(1, Math.round(part.dl / (part.gap / 100)));
     const q = bar <= 0 ? 0 : n * size.q * Math.sqrt(Math.min(1, bar / dev.pmin));
     // friction along the line itself, with the usual 0.36 factor for flow that leaves all the way along
     const endBar = bar - hazen(q, DRIP_BORE, part.dl, 140) * 0.36 * BAR;
-    return { bar, arc, size, n, q, each: q / n * 1000, endBar, perM: q * 1000 / part.dl };
+    return { bar: inlet, at: bar, reg, arc, size, n, q, each: q / n * 1000, endBar, perM: q * 1000 / part.dl };
   }
   const ratio = bar <= 0 ? 0 : dev.pc ? Math.min(1, bar / dev.pmin) : bar / dev.p0;
   const q = size.q * (dev.byArc ? share : 1) * Math.sqrt(ratio);
   const r = size.r * Math.min(1.1, Math.pow(ratio, 0.4));
   // application rate at head-to-head square spacing, the figure sprinkler charts quote
   const rain = dev.rain && r > 0 ? 1000 * q / (share * r * r) : 0;
-  return { bar, arc, size, q, r, area: share * Math.PI * r * r, rain };
+  return { bar: inlet, at: bar, reg, arc, size, q, r, area: share * Math.PI * r * r, rain };
 }
 function outletVerdict(dev, d) {
   if (d.bar <= 0) return ['bad', 'No pressure', 'no water reaches this outlet'];
   if (d.bar < dev.pmin * 0.6) return ['bad', 'Too little pressure', `needs ${dev.pmin}–${dev.pmax} bar`];
   if (d.bar < dev.pmin) return ['warn', 'Low pressure', `needs at least ${dev.pmin} bar`];
-  if (d.bar > dev.pmax) return ['warn', 'Too much pressure', `over ${dev.pmax} bar, fit a pressure regulator`];
+  if (d.at > dev.pmax) return ['warn', 'Too much pressure', `over ${dev.pmax} bar, fit a pressure regulator`];
   if (dev.line && d.endBar < dev.pmin) return ['warn', 'Line too long', `the far end drops to ${d.endBar.toFixed(2)} bar`];
   return ['ok', 'Working', `inside its ${dev.pmin}–${dev.pmax} bar range`];
 }
@@ -114,7 +134,7 @@ export const velocity = (qm3h, dmm) => (qm3h / 3600) / (Math.PI * (dmm / 1000) *
 export const hazen = (qm3h, dmm, L, C) => (10.67 * L * Math.pow(qm3h / 3600, 1.852)) / (Math.pow(C, 1.852) * Math.pow(dmm / 1000, 4.8704));
 
 /* ----- the project: a pump and a tree of parts, each hanging off its upstream part's port ----- */
-export const blank = () => ({ name: '', src: { q: FIELDS.q.def, p: FIELDS.p.def }, parts: [], nid: 1 });
+export const blank = () => ({ name: '', src: { pump: PUMP_DEFAULT, q: FIELDS.q.def }, parts: [], nid: 1 });
 
 const child = (proj, up, port) => proj.parts.find((p) => p.up === up && p.port === port);
 const byId = (proj, id) => proj.parts.find((p) => p.id === id);
@@ -123,7 +143,7 @@ const byId = (proj, id) => proj.parts.find((p) => p.id === id);
 function sizeNear(proj, id) {
   for (let p = byId(proj, id); p; p = byId(proj, p.up)) if (p.kind === 'pipe') return p;
   for (let p = child(proj, id, 0); p; p = child(proj, p.id, 0)) if (p.kind === 'pipe') return p;
-  return { d: FIELDS.d.def, m: 0 };
+  return { d: clamp('d', PUMPS[proj.src.pump].out), m: 0 };     // nothing to copy yet: start at the pump's own delivery size
 }
 
 // connect a new part at {id, port}; whatever was there moves downstream of it
@@ -161,7 +181,7 @@ export function sanitize(raw) {
   if (!raw || typeof raw !== 'object') return proj;
   proj.name = String(raw.name || '').slice(0, 40);
   proj.src.q = clamp('q', raw.src?.q);
-  proj.src.p = clamp('p', raw.src?.p);
+  proj.src.pump = PUMPS[raw.src?.pump] ? Number(raw.src.pump) : PUMP_DEFAULT;
   const kids = new Map();
   for (const r of Array.isArray(raw.parts) ? raw.parts : []) {
     if (!r || !KINDS[r.kind] || !Number.isInteger(r.id) || r.id < 1) continue;
@@ -182,6 +202,7 @@ export function sanitize(raw) {
     else if (KINDS[r.kind].dev) {
       const dev = KINDS[r.kind].dev, def = OUTLET_DEFAULTS(r.kind);
       part.size = dev.sizes[r.size] ? Number(r.size) : def.size;
+      part.reg = r.reg ? 1 : 0;
       if (dev.arc) part.arc = ARCS.includes(r.arc) ? r.arc : 360;
       if (dev.line) Object.assign(part, { dl: clamp('dl', r.dl), gap: GAPS.includes(r.gap) ? r.gap : 30, bury: r.bury ? 1 : 0 });
     }
@@ -234,27 +255,37 @@ function verdict(kind, v, q, low) {
    - no outlets fitted yet: the pump's flow is pushed through and shared out at each tee, so pipes can be sized;
    - outlets fitted: each outlet takes what its pressure gives it, and every pipe carries the sum of what is downstream.
      Pressure and flow depend on each other, so this is repeated until they agree. */
-export function solve(proj) {
+export function solve(proj, only) {
+  // `only`: the outlets that are running; the rest are shut, as when the network is watered one zone at a time
   const kids = new Map(proj.parts.map((p) => [p.up * 2 + p.port, p]));
   const outlets = proj.parts.filter((p) => KINDS[p.kind].dev);
   const demand = outlets.length > 0;
-  const takes = new Map(outlets.map((p) => [p.id, outletAt(p, KINDS[p.kind].dev.p0).q]));
+  const takes = new Map(outlets.filter((p) => !only || only.has(p.id)).map((p) => [p.id, outletAt(p, KINDS[p.kind].dev.p0).q]));
   let res = pass(proj, kids, demand, takes);
-  for (let i = 0; demand && i < 80; i++) {
-    let moved = 0;
-    for (const o of res.order) {
-      if (!o.dev) continue;
-      const now = takes.get(o.part.id), next = now + (outletAt(o.part, o.hin * BAR).q - now) * 0.5;
-      moved = Math.max(moved, Math.abs(next - now) / Math.max(next, now, 1e-9));
-      takes.set(o.part.id, next);
-    }
+  // Each outlet's flow is moved part of the way towards what its pressure would give, and the pressures are worked out again.
+  // On a network that is short of pressure a full step overshoots and the flows swing back and forth, so the step shrinks
+  // whenever the mismatch grows and stretches again while it falls.
+  let step = 0.5, last = Infinity;
+  for (let i = 0; demand && i < 600; i++) {
+    const live = res.order.filter((o) => o.dev && takes.has(o.part.id));
+    const miss = Math.max(0, ...live.map((o) => Math.abs(o.dev.q - o.q) / Math.max(o.dev.q, o.q, 1e-9)));
+    if (miss < 2e-5) break;
+    step = miss > last ? Math.max(0.01, step * 0.5) : Math.min(0.7, step * 1.15);
+    last = miss;
+    for (const o of live) takes.set(o.part.id, o.q + (o.dev.q - o.q) * step);
     res = pass(proj, kids, demand, takes);
-    if (moved < 1e-5) break;
   }
   return res;
 }
 
-function pass(proj, kids, demand, takes) {
+// every outlet running at the flow it is rated for, with no pump: each part's pressure is then minus what is lost on the way to it
+export function rated(proj) {
+  const kids = new Map(proj.parts.map((p) => [p.up * 2 + p.port, p]));
+  const takes = new Map(proj.parts.filter((p) => KINDS[p.kind].dev).map((p) => [p.id, outletAt(p, wants(p.kind)).q]));
+  return pass(proj, kids, true, takes, 0);
+}
+
+function pass(proj, kids, demand, takes, head) {
   const res = { parts: new Map(), order: [], ends: [] };
   const counts = {};
   const sizeAhead = (p) => { for (; p; p = kids.get(p.id * 2)) if (p.kind === 'pipe') return p; return null; };
@@ -339,6 +370,8 @@ function pass(proj, kids, demand, takes) {
         const len = Math.hypot(flat[0], flat[2]);
         o.outs = [];
         o.dev = outletAt(part, h * BAR);
+        o.off = !takes.has(part.id);
+        if (o.off) o.dev = { ...o.dev, q: 0 };
         o.aim = [flat[0] / len, 0, flat[2] / len];
         o.base = add(f.p, o.aim, 0.3);
         o.ground = f.p[1] - r - 0.03;
@@ -354,7 +387,7 @@ function pass(proj, kids, demand, takes) {
 
       const low = o.outs.length ? Math.min(...o.outs.map((x) => x.h)) : h;
       o.low = low;
-      [o.state, o.label, o.why] = k.dev ? outletVerdict(k.dev, o.dev) : verdict(part.kind, v, q, low);
+      [o.state, o.label, o.why] = o.off ? ['idle', 'Shut', 'resting while another zone runs'] : k.dev ? outletVerdict(k.dev, o.dev) : verdict(part.kind, v, q, low);
       // the pipe size that would bring velocity back into range
       o.tip = null;
       if (part.kind === 'pipe' && q > 0) {
@@ -373,22 +406,23 @@ function pass(proj, kids, demand, takes) {
   }
   const flowing = demand ? need(0, 0) > 0 : alive(0, 0);
   const q = demand ? need(0, 0) : flowing ? proj.src.q : 0;
-  run(0, 0, SOURCE, proj.src.p / BAR, 0, q, null);
+  const pump = PUMPS[proj.src.pump], h0 = head ?? pumpHead(proj.src.pump, q);     // the pump gives what its curve allows at this flow
+  run(0, 0, SOURCE, h0, 0, q, null);
 
   const pipes = res.order.filter((o) => o.kind === 'pipe');
-  const devs = res.order.filter((o) => o.dev);
+  const devs = res.order.filter((o) => o.dev && !o.off);
   const fastest = pipes.reduce((a, o) => (!a || o.v > a.v ? o : a), null);
   // the weakest point: the outlet (or, before any is fitted, the open end) with the least pressure
   const lowest = demand ? devs.reduce((a, o) => (!a || o.dev.bar < a.bar ? { bar: o.dev.bar, state: o.state, title: o.title } : a), null)
     : res.ends.reduce((a, e) => (!a || e.bar < a.bar ? e : a), null);
   const rank = { idle: 0, ok: 0, warn: 1, bad: 2 };
-  const short = demand && q > proj.src.q + 1e-9;          // the outlets want more than the pump is set to give
+  const short = q > pump.qmax + 1e-9;                     // more flow than this pump's curve covers
   let worst = [...res.order, ...res.ends].reduce((s, o) => (rank[o.state] > rank[s] ? o.state : s), 'ok');
   if (short && worst !== 'bad') worst = 'warn';
   res.sum = {
-    q, p: proj.src.p, cap: proj.src.q, demand, short, flowing, state: worst, fastest, lowest,
+    q, p: h0 * BAR, pump, cap: pump.qmax, demand, short, flowing, state: worst, fastest, lowest,
     pipeLen: pipes.reduce((t, o) => t + o.part.l, 0),
-    pipes: pipes.length, fittings: res.order.length - pipes.length - devs.length, outlets: demand ? devs.length : res.ends.length,
+    pipes: pipes.length, fittings: res.order.filter((o) => o.kind !== 'pipe' && !o.dev).length, outlets: demand ? devs.length : res.ends.length,
   };
   return res;
 }

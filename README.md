@@ -26,5 +26,5 @@ The beta loads [three.js](https://threejs.org) from a CDN, so it needs an intern
 
 - `index.html` — home page with the two choices. Links shared from the calculator before it moved into `calculator/` are forwarded there.
 - `calculator/` — `index.html`, `styles.css`, `calculator.js` (calculation and the pipe animation)
-- `beta/` — `index.html`, `styles.css`, `network.js` (the network model and the hydraulics), `app.js` (the 3D view and the controls)
+- `beta/` — `index.html`, `styles.css`, `network.js` (the network model and the hydraulics), `advisor.js` (auto-sizing, pump duty, design check, zones, materials), `app.js` (the 3D view and the controls)
 - `vercel.json` — makes `/calculator` and `/beta` redirect to the folder, so their relative files resolve

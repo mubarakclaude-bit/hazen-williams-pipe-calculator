@@ -1,7 +1,8 @@
 /* ---------- Hazen 3D: build a pipe network in 3D, with live velocity and pressure on every part ---------- */
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { ARCS, BAR, FIELDS, GAPS, KINDS, MATERIALS, TURNS, addPart, blank, clamp, removePart, sanitize, solve } from './network.js';
+import { ARCS, BAR, FIELDS, GAPS, KINDS, MATERIALS, PUMPS, TURNS, V_GUIDE, V_HIGH, V_LOW, addPart, blank, clamp, removePart, sanitize, solve } from './network.js';
+import { autoSize, bill, check, zones } from './advisor.js';
 
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const one = (s, root = document) => root.querySelector(s);
@@ -31,6 +32,7 @@ if (shared.has('p')) {
 }
 
 let res = solve(proj);
+let advice = check(proj, res);    // what the advisor makes of the design as it stands
 let sel = { t: 'src' };            // the pump {t:'src'}, a part {t:'part', id} or an open end {t:'end', id, port}
 let mode = 'pressure';             // what the pipe colour shows
 const tabFor = proj.parts.length ? {} : { src: 'add' };   // last tab used for each kind of selection
@@ -58,12 +60,15 @@ function select(next) { sel = next; refresh(); }
 
 function refresh({ typing } = {}) {
   res = solve(proj);
+  advice = check(proj, res);
   if (sel.t === 'part' && !res.parts.has(sel.id)) sel = { t: 'src' };
   if (sel.t === 'end' && !res.ends.some((e) => e.id === sel.id && e.port === sel.port)) sel = { t: 'src' };
   try { localStorage.setItem(STORE, JSON.stringify(proj)); } catch {}
   one('[data-title]').textContent = proj.name || 'Untitled project';
   one('[data-undo]').disabled = !past.length;
   one('[data-hint]').hidden = proj.parts.length > 0;
+  one('[data-advice-count]').hidden = !advice.count;
+  one('[data-advice-count]').textContent = advice.count;
   rebuild();
   dock(typing);
   hud();
@@ -156,9 +161,11 @@ function empty(group) {
   group.clear();
 }
 
-const PUMP = 0.62;                 // the pump is drawn smaller than the pipes' scale would make it, to leave the network the room
+let PUMP = 0.62, pumpDrawn = -1;   // the pump is drawn small, to leave the network the room, and a little bigger for each size up
 function buildPump() {
   empty(pump);
+  pumpDrawn = proj.src.pump;
+  PUMP = 0.5 + 0.045 * pumpDrawn;
   pump.scale.setScalar(PUMP);
   const metal = (c, k = 1) => new THREE.MeshStandardMaterial({ color: c.clone().multiplyScalar(k), roughness: 0.55, metalness: 0.2 });
   const grey = theme.muted, blue = theme.accent;
@@ -198,7 +205,16 @@ function ramp(t) {
   return stops[i].clone().lerp(stops[i + 1], x - i);
 }
 const stateColor = (s) => (s === 'bad' ? theme.bad : s === 'warn' ? theme.warn : s === 'idle' ? theme.muted : theme.ok).clone();
-const colourOf = (o, head) => (mode === 'pressure' ? ramp(head * BAR / proj.src.p) : mode === 'velocity' ? stateColor(o.state) : matColor[o.m].clone());
+// velocity → colour: grey where the water crawls, green through the working range, amber past the guide, red past the limit
+const V_TOP = 3;
+const V_STOPS = () => [[0, theme.muted], [V_LOW, theme.ok], [1.2, theme.ok], [V_GUIDE, theme.warn], [V_HIGH, theme.bad], [V_TOP, theme.bad]];
+function vramp(v) {
+  const stops = V_STOPS();
+  for (let i = 1; i < stops.length; i++) if (v <= stops[i][0]) return stops[i - 1][1].clone().lerp(stops[i][1], (v - stops[i - 1][0]) / (stops[i][0] - stops[i - 1][0]));
+  return theme.bad.clone();
+}
+const topBar = () => Math.max(res.sum.p, 0.1);                  // the pressure the colour scale tops out at: what the pump gives now
+const colourOf = (o, head) => (mode === 'pressure' ? ramp(head * BAR / topBar()) : mode === 'velocity' ? vramp(o.v) : matColor[o.m].clone());
 
 // a pipe is a clear wall, tinted with the colour it stands for; the water is the stream of dots running through it
 const crossed = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -471,12 +487,62 @@ function rain(t) {
   drops.geometry.attributes.position.needsUpdate = true;
 }
 
+/* ----- the profile: a wall standing on the pipes whose height is the pressure (or the velocity) at that point -----
+   It falls gently along a pipe as friction takes its share and steps down at fittings, so the whole network reads at a glance.
+   The figures on it mark the points that matter: the pump, each tee and each end for pressure, each pipe for velocity. */
+let profile = true, tags = [];
+const buffer = (points, colours) => {
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
+  if (colours) geo.setAttribute('color', new THREE.Float32BufferAttribute(colours, 3));
+  return geo;
+};
+function profileWall() {
+  tags = [];
+  if (!profile || mode === 'material' || !res.order.length) return [];
+  const byBar = mode === 'pressure', top = topBar(), unit = byBar ? 'bar' : 'm/s';
+  const tall = byBar ? (bar) => 1.7 * Math.min(1.3, Math.max(0, bar) / top) : (v) => 0.55 * Math.min(v, 3.5);
+  const hue = byBar ? (bar) => ramp(bar / top) : vramp;
+  const lift = (dir, f) => (Math.abs(dir.y) > 0.85 ? new THREE.Vector3(f.u[0], 0, f.u[2]).normalize() : Y);   // on a riser the wall stands out sideways
+  const face = [], faceHue = [], rim = [], rimHue = [], guide = [];
+  const put = (list, ...items) => { for (const v of items) list.push(v.x ?? v.r, v.y ?? v.g, v.z ?? v.b); };
+  const tag = (value, state, at) => tags.push({ html: `<b>${f2(value)}</b> ${unit}`, state, pos: [at.x, at.y, at.z] });
+
+  for (const o of res.order) {
+    for (const x of o.outs) {
+      const a = V(o.f.p), b = V(x.f.p), n = lift(b.clone().sub(a).normalize(), o.f);
+      const va = byBar ? o.hin * BAR : o.v, vb = byBar ? x.h * BAR : x.v, ca = hue(va), cb = hue(vb);
+      const a0 = a.addScaledVector(n, o.r), b0 = b.addScaledVector(n, o.r), a1 = a0.clone().addScaledVector(n, tall(va)), b1 = b0.clone().addScaledVector(n, tall(vb));
+      put(face, a0, b0, b1, a0, b1, a1); put(faceHue, ca, cb, cb, ca, cb, ca);
+      put(rim, a1, b1); put(rimHue, ca, cb);
+      if (byBar || o.kind !== 'pipe') continue;
+      put(guide, a0.clone().addScaledVector(n, tall(V_GUIDE)), b0.clone().addScaledVector(n, tall(V_GUIDE)));     // the 1.5 m/s line to read the wall against
+      tag(o.v, o.q > 0 ? (o.v > V_HIGH ? 'bad' : o.v > V_GUIDE || o.v < V_LOW ? 'warn' : 'ok') : 'idle', a1.clone().lerp(b1, 0.5));
+    }
+  }
+  if (byBar) {
+    // a post from the pipe up to the top of the wall, with the pressure there written on it
+    const post = (p, r, n, bar, state) => { const foot = V(p).addScaledVector(n, r), head = foot.clone().addScaledVector(n, tall(bar)); put(rim, foot, head); put(rimHue, hue(bar), hue(bar)); tag(bar, state, head); };
+    post([0, 0, 0], res.order[0].r, Y, res.sum.p, 'none');
+    for (const o of res.order) {
+      if (o.kind === 'tee') post(o.anchor, o.r, lift(V(o.f.d), o.f), o.hin * BAR, o.state);
+      else if (!o.outs.length) post(o.f.p, o.r, lift(V(o.f.d), o.f), o.hin * BAR, o.state);        // caps and outlets
+    }
+    for (const e of res.ends) post(e.f.p, e.r, lift(V(e.f.d), e.f), e.bar, e.state === 'idle' ? 'none' : e.state);
+  }
+  const sheet = new THREE.Mesh(buffer(face, faceHue), new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.2, side: THREE.DoubleSide, depthWrite: false }));
+  sheet.renderOrder = 1;
+  const out = [sheet, new THREE.LineSegments(buffer(rim, rimHue), new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.95 }))];
+  if (guide.length) out.push(new THREE.LineSegments(buffer(guide), new THREE.LineBasicMaterial({ color: theme.warn, transparent: true, opacity: 0.6 })));
+  return out;
+}
+
 /* ----- labels: a live readout on the part you tap or point at; the labels button shows them all ----- */
 let labs = [], labsDirty = true, showAll = false, hover = null;
 const same = (a, b) => !!a && !!b && a.t === b.t && a.id === b.id && a.port === b.port;
-function label(html, state, pos, r, pri, picked) {
+function label(html, state, pos, r, pri, picked, tag) {
   const el = document.createElement('div');
-  el.className = 'lab';
+  el.className = tag ? 'lab tag' : 'lab';
   el.dataset.s = state;
   if (picked) el.dataset.sel = '';
   el.innerHTML = html;
@@ -486,6 +552,7 @@ function label(html, state, pos, r, pri, picked) {
 
 function rebuild() {
   if (!renderer) return;
+  if (pumpDrawn !== proj.src.pump) buildPump();
   empty(net);
   streams = []; pulse = null;
   for (const o of res.order) {
@@ -501,6 +568,7 @@ function rebuild() {
     }
     if (sel.t === 'part' && sel.id === o.part.id) net.add(...shapes(o, 0.05, halo));
   }
+  net.add(...profileWall());
   waterworks();
   // every open end is an outlet, and the place the next part connects
   for (const e of res.ends) {
@@ -543,7 +611,8 @@ function relabel() {
     const target = { t: 'end', id: e.id, port: e.port };
     if (proj.parts.length && wanted(target)) label(res.sum.demand ? 'Open end · dry' : `Outlet <b>${f2(e.bar)}</b> bar · ${trim(e.q, 2)} m³/h`, e.state, e.at, 0.22, 2, same(target, sel));
   }
-  if (wanted({ t: 'src' })) label(`<b>Pump</b> ${trim(res.sum.q, 2)} m³/h · ${trim(proj.src.p)} bar`, 'none', [-1.1 * PUMP, 0.5 * PUMP, 0], 0, 1, sel.t === 'src');
+  if (wanted({ t: 'src' })) label(`<b>${res.sum.pump.name} pump</b> ${trim(res.sum.q, 2)} m³/h · ${f2(res.sum.p)} bar`, 'none', [-1.1 * PUMP, 0.5 * PUMP, 0], 0, 1, sel.t === 'src');
+  if (profile && mode !== 'material' && !showAll) for (const t of tags) label(t.html, t.state, t.pos, 0, 5, false, true);
   for (const l of labs) { l.w = l.el.offsetWidth; l.h = l.el.offsetHeight; }
   labs.sort((a, b) => a.pri - b.pri);
   labsDirty = true;
@@ -695,8 +764,11 @@ all('[data-view-btn]').forEach((b) => b.addEventListener('click', () => {
 /* ----- colour mode ----- */
 function legend() {
   const dot = (c, text) => `<em style="--c:${c}">${text}</em>`;
-  one('[data-legend]').innerHTML = mode === 'pressure' ? `${dot('var(--bad)', '0')}<i></i>${dot('var(--accent)', `${trim(proj.src.p)} bar`)}`
-    : mode === 'velocity' ? dot('var(--ok)', 'in range') + dot('var(--warn)', 'slow or over 1.5') + dot('var(--bad)', 'over 2 m/s')
+  // a scale bar with its values marked, and what the wall above the pipes stands for
+  const bar = (css, marks, unit) => `<span class="scale" style="background:${css}">${marks.map(([at, text]) => `<b style="left:${at}%">${text}</b>`).join('')}</span><span>${unit}</span>`;
+  const top = topBar(), walls = profile ? '<span class="wall">wall height = ' : '';
+  one('[data-legend]').innerHTML = mode === 'pressure' ? `${bar('linear-gradient(to right, var(--bad), var(--warn), var(--ok), var(--accent))', [[0, '0'], [50, f2(top / 2)], [100, f2(top)]], 'bar')}${walls && `${walls}pressure</span>`}`
+    : mode === 'velocity' ? `${bar(`linear-gradient(to right, ${V_STOPS().map(([v, c]) => `#${c.getHexString()} ${v / V_TOP * 100}%`).join(', ')})`, [[0, '0'], [V_LOW / V_TOP * 100, V_LOW], [V_GUIDE / V_TOP * 100, V_GUIDE], [V_HIGH / V_TOP * 100, '2'], [100, V_TOP]], 'm/s')}${walls && `${walls}velocity · line = ${V_GUIDE} m/s</span>`}`
     : [...new Set(res.order.filter((o) => o.kind === 'pipe').map((o) => o.m))].map((m) => dot(MATERIALS[m].color, MATERIALS[m].short)).join('');
 }
 all('[data-mode]').forEach((b) => b.addEventListener('click', () => {
@@ -705,13 +777,19 @@ all('[data-mode]').forEach((b) => b.addEventListener('click', () => {
   rebuild();
   legend();
 }));
+one('[data-profile]').addEventListener('click', (e) => {
+  profile = !profile;
+  e.currentTarget.setAttribute('aria-pressed', String(profile));
+  rebuild();
+  legend();
+});
 
 /* ----- summary across the top of the view ----- */
 function hud() {
   const { sum } = res, h = (k) => one(`[data-h="${k}"]`);
   h('q').textContent = trim(sum.q, sum.q < 10 ? 2 : 1);
   h('q').closest('div').dataset.s = sum.short ? 'warn' : 'ok';
-  h('p').textContent = trim(sum.p);
+  h('p').textContent = f2(sum.p);
   h('low').textContent = sum.lowest ? f2(sum.lowest.bar) : '–';
   h('fast').textContent = sum.fastest ? f2(sum.fastest.v) : '–';
   one('[data-hs="low"]').dataset.s = sum.lowest ? sum.lowest.state : 'idle';
@@ -730,15 +808,20 @@ function tabsFor() {
   // a water outlet can only go on an end that is still open
   const tail = [{ key: 'add', k: 'Connect', panel: 'add', text: () => '+ Part' }, ...(isOpen(attachAt()) ? [{ key: 'out', k: 'Water', panel: 'out', text: () => '+ Outlet' }] : [])];
   if (sel.t === 'end') return tail;
-  if (sel.t === 'src') { const src = () => proj.src; return [num('q', 'Flow', src), num('p', 'Pressure', src), ...tail]; }
+  if (sel.t === 'src') {
+    // the pump comes in market sizes; its delivery size and its pressure follow from the size picked
+    const src = () => proj.src, pumps = choice('pump', 'Pump', src, PUMPS.map((p, i) => ({ v: i, name: p.name, short: p.name, sub: `${p.inch} · to ${p.qmax} m³/h` })));
+    return res.sum.demand ? [pumps, ...tail] : [pumps, num('q', 'Flow', src), ...tail];       // with outlets fitted, they decide the flow
+  }
   const kind = part().kind, k = KINDS[kind];
   const turns = Object.entries(TURNS).map(([v, name]) => ({ v, name, short: name }));
   if (k.cap) return [{ key: 'note', k: 'End cap', panel: 'note', text: () => 'Closed' }];
   if (k.dev) {
     const dev = k.dev;
     const size = choice('size', dev.line ? 'Dripper' : 'Nozzle', part, dev.sizes.map((s, i) => ({ v: i, name: s.name, short: s.name, sub: dev.line ? 'each' : `${flowText(s.q)} · ${s.r} m` })));
-    if (dev.line) return [num('dl', 'Length', part), size, choice('gap', 'Spacing', part, GAPS.map((g) => ({ v: g, name: `Every ${g} cm`, short: `${g} cm` }))), choice('bury', 'Laid', part, [{ v: 0, name: 'On the surface', short: 'Surface' }, { v: 1, name: 'Buried', short: 'Buried', sub: 'sub-surface' }])];
-    return dev.arc ? [size, choice('arc', 'Arc', part, ARCS.map((a) => ({ v: a, name: a === 360 ? 'Full circle' : a === 180 ? 'Half circle' : 'Quarter circle', short: `${a}°`, sub: `${a}°` })))] : [size];
+    if (dev.line) return [num('dl', 'Length', part), size, choice('gap', 'Spacing', part, GAPS.map((g) => ({ v: g, name: `Every ${g} cm`, short: `${g} cm` }))), choice('bury', 'Laid', part, [{ v: 0, name: 'On the surface', short: 'Surface' }, { v: 1, name: 'Buried', short: 'Buried', sub: 'sub-surface' }]), choice('reg', 'Regulator', part, [{ v: 0, name: 'None', short: 'None' }, { v: 1, name: 'Fitted', short: 'Fitted', sub: `holds ${dev.p0} bar` }])];
+    const reg = choice('reg', 'Regulator', part, [{ v: 0, name: 'None', short: 'None' }, { v: 1, name: 'Fitted', short: 'Fitted', sub: `holds ${dev.p0} bar` }]);
+    return dev.arc ? [size, choice('arc', 'Arc', part, ARCS.map((a) => ({ v: a, name: a === 360 ? 'Full circle' : a === 180 ? 'Half circle' : 'Quarter circle', short: `${a}°`, sub: `${a}°` }))), reg] : [size, reg];
   }
   if (kind === 'pipe') return [num('l', 'Length', part), num('d', 'Diameter', part), choice('m', 'Material', part, MATERIALS.map((m, i) => ({ v: i, name: m.name, short: m.short, sub: `C ${m.C}` }))), ...tail];
   if (k.angle) return [choice('turn', 'Turns', part, turns), ...tail];
@@ -794,15 +877,17 @@ function mount() {
 // what the header says about the selection: [title, state, verdict, detail, suggested size]
 function describe() {
   const { sum } = res;
+  const pumpName = `Pump · ${sum.pump.name} · ${sum.pump.out} mm (${sum.pump.inch}) delivery`;
   if (sel.t === 'src' && sum.demand) {
-    if (!sum.flowing) return ['Pump', 'idle', 'No flow', 'no pressure reaches the outlets'];
-    const word = sum.short ? 'Pump too small' : { ok: 'All good', idle: 'All good', warn: 'Needs a look', bad: 'Problem' }[sum.state];
-    return ['Pump', sum.state, word, `${sum.outlets} outlets take ${flowText(sum.q)} of the ${trim(sum.cap)} m³/h set · ${trim(sum.pipeLen)} m of pipe`];
+    if (!sum.flowing) return [pumpName, 'idle', 'No flow', 'no pressure reaches the outlets'];
+    const small = sum.short || (advice.need && !advice.need.ok);
+    const word = small ? 'Pump too small' : { ok: 'All good', idle: 'All good', warn: 'Needs a look', bad: 'Problem' }[sum.state];
+    return [pumpName, small && sum.state === 'ok' ? 'warn' : sum.state, word, `gives ${f2(sum.p)} bar at the ${flowText(sum.q)} that ${sum.outlets} outlets take · ${trim(sum.pipeLen)} m of pipe`];
   }
   if (sel.t === 'src') {
-    if (!sum.flowing) return ['Pump', 'idle', 'Closed', 'every end is capped, so nothing flows'];
-    const word = { ok: 'All good', idle: 'All good', warn: 'Needs a look', bad: 'Problem' }[sum.state];
-    return ['Pump', sum.state, word, proj.parts.length ? `${sum.pipes} pipes · ${trim(sum.pipeLen)} m · ${sum.fittings} fittings · ${sum.outlets} outlets` : 'nothing connected yet'];
+    if (!sum.flowing) return [pumpName, 'idle', 'Closed', 'every end is capped, so nothing flows'];
+    const word = sum.short ? 'Pump too small' : { ok: 'All good', idle: 'All good', warn: 'Needs a look', bad: 'Problem' }[sum.state];
+    return [pumpName, sum.short && sum.state === 'ok' ? 'warn' : sum.state, word, `gives ${f2(sum.p)} bar at ${trim(sum.q)} m³/h${proj.parts.length ? ` · ${sum.pipes} pipes · ${trim(sum.pipeLen)} m · ${sum.fittings} fittings` : ' · nothing connected yet'}`];
   }
   if (sel.t === 'end') {
     const e = res.ends.find((x) => x.id === sel.id && x.port === sel.port);
@@ -815,7 +900,7 @@ function describe() {
   if (o.dev) {
     const d = o.dev, why = o.state === 'ok' ? null : o.why;
     const facts = d.n ? [`${d.n} drippers give ${flowText(d.q)}`, `${f2(d.bar)} bar in, ${f2(d.endBar)} at the far end`]
-      : [`${flowText(d.q)} at ${f2(d.bar)} bar`, `throws ${d.r.toFixed(1)} m${d.arc < 360 ? ` over ${d.arc}°` : ''}`, d.rain ? `${d.rain.toFixed(0)} mm/h` : null];
+      : [`${flowText(d.q)} at ${f2(d.bar)} bar${d.reg ? `, regulated to ${f2(d.at)}` : ''}`, `throws ${d.r.toFixed(1)} m${d.arc < 360 ? ` over ${d.arc}°` : ''}`, d.rain ? `${d.rain.toFixed(0)} mm/h` : null];
     return [o.title, o.state, o.label, [why, ...facts].filter(Boolean).join(' · ')];
   }
   if (o.kind === 'pipe') return [`${o.title} · ${trim(o.q, 2)} m³/h`, o.state, o.label, [o.state === 'ok' ? null : o.why, `loses ${fBar(a.loss * BAR)} bar`, o.dz ? `${o.dz > 0 ? 'climb costs' : 'drop gives'} ${fBar(Math.abs(o.dz) * BAR)} bar` : null].filter(Boolean).join(' · '), o.tip];
@@ -964,13 +1049,60 @@ addEventListener('keydown', (e) => {
 });
 
 /* ================= sheets: how it works, and the project ================= */
-const sheet = one('[data-sheet]'), projectSheet = one('[data-project-sheet]');
+const sheet = one('[data-sheet]'), projectSheet = one('[data-project-sheet]'), adviceSheet = one('[data-advice-sheet]');
 one('[data-info]').addEventListener('click', () => sheet.showModal());
 all('[data-project-open]').forEach((b) => b.addEventListener('click', () => { say(''); nameInput.value = proj.name; renderSaved(); projectSheet.showModal(); }));
-for (const d of [sheet, projectSheet]) {
+for (const d of [sheet, projectSheet, adviceSheet]) {
   one('[data-close]', d).addEventListener('click', () => d.close());
   d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
 }
+
+/* ----- the advisor: the pump the network needs, one-tap fixes, watering in turns, and what to order ----- */
+const adviceEl = one('[data-advice]');
+let adviceNote = '';
+function renderAdvice() {
+  const { list, need } = advice, { sum } = res, pump = sum.pump, order = bill(proj, res);
+  const fixable = list.some((x) => x.fix && x.level !== 'info');
+  const turns = need && !need.ok ? zones(proj) : undefined;         // only worth working out when the pump cannot run everything at once
+  const rows = (items, fn) => items.map(fn).join('');
+  adviceEl.innerHTML = `
+    <div class="duty">${need
+    ? `<p class="duty-k">Pump duty</p><p class="duty-v">${flowText(need.q)} at ${f2(need.bar)} bar</p><p>That runs every outlet at its rated pressure; ${esc(need.hardest)} is the hardest to reach. The ${pump.name} pump gives ${f2(need.gives)} bar at that flow${need.ok ? ', so it is enough.' : ', which is not enough.'}</p>`
+    : `<p class="duty-k">Pump</p><p class="duty-v">${pump.name} · ${f2(sum.p)} bar at ${trim(sum.q)} m³/h</p><p>Fit water outlets on the open ends and this will show the flow and pressure the pump must give.</p>`}</div>
+    <div class="share-row"><button type="button" class="btn btn-primary" data-do="size">Auto-size pipes</button><button type="button" class="btn" data-do="all"${fixable ? '' : ' disabled'}>Apply fixes</button><button type="button" class="btn" data-do="undo"${past.length ? '' : ' disabled'}>Undo</button></div>
+    <p class="share-msg" aria-live="polite">${esc(adviceNote)}</p>
+    <h3>Checks</h3>
+    <ul class="issues">${rows(list, (x, i) => `<li data-s="${x.level}"><button type="button" class="issue" data-goto="${i}"${x.at ? '' : ' disabled'}>${esc(x.text)}</button>${x.fix ? `<button type="button" class="btn" data-fix="${i}">${esc(x.fix.label)}</button>` : ''}</li>`) || '<li data-s="ok"><span class="issue">Nothing to fix. Every pipe and outlet is inside its range.</span></li>'}</ul>
+    ${turns === undefined ? '' : turns ? `<h3>Watering in turns</h3><p>This pump cannot run every outlet at once. It can run them as ${turns.length} zones, one after another, with a valve on each:</p><ol class="zones">${rows(turns, (z, i) => `<li><b>Zone ${i + 1}</b> · ${flowText(z.q)} at ${f2(z.bar)} bar<span>${esc(z.titles.join(', '))}</span></li>`)}</ol>` : '<h3>Watering in turns</h3><p>Even one outlet at a time is too much for this pump. It needs a bigger pump or wider pipes.</p>'}
+    <h3>Materials</h3>
+    <table class="bill"><tbody><tr><td>${order.pump}</td><td>1</td></tr>${rows(order.pipes, (p) => `<tr><td>${p.d} mm ${p.name} pipe</td><td>${trim(p.n)} m</td></tr>`)}${rows(order.fittings, (f) => `<tr><td>${f.d} mm ${f.name.toLowerCase()}</td><td>${f.n}</td></tr>`)}${rows(order.outlets, (o) => `<tr><td>${o.name}, ${o.detail}</td><td>${o.n}</td></tr>`)}</tbody></table>`;
+}
+one('[data-advice-open]').addEventListener('click', () => { adviceNote = ''; renderAdvice(); adviceSheet.showModal(); });
+adviceEl.addEventListener('click', (e) => {
+  const go = e.target.closest('[data-goto]'), fix = e.target.closest('[data-fix]'), act = e.target.closest('[data-do]')?.dataset.do;
+  if (go) { select(advice.list[go.dataset.goto].at); adviceSheet.close(); return; }
+  if (fix) {
+    const item = advice.list[fix.dataset.fix];
+    edit(`fix:${past.length}`, () => item.fix.apply(proj));
+    adviceNote = `Done: ${item.fix.label.toLowerCase()}.`;
+  } else if (act === 'size') {
+    let n = 0;
+    edit(`size:${past.length}`, () => { n = autoSize(proj); });
+    adviceNote = n ? `${n} pipe${n > 1 ? 's' : ''} resized.` : 'Every pipe is already the right size.';
+  } else if (act === 'all') {
+    // one fix can uncover another (a new pump changes every pressure), so go round until nothing is left
+    let n = 0;
+    edit(`all:${past.length}`, () => {
+      for (let round = 0; round < 5; round++) {
+        const todo = check(proj, solve(proj)).list.filter((x) => x.fix && x.level !== 'info');
+        if (!todo.length) break;
+        for (const x of todo) { x.fix.apply(proj); n++; }
+      }
+    });
+    adviceNote = `${n} fix${n === 1 ? '' : 'es'} applied.`;
+  } else if (act === 'undo') { undo(); adviceNote = 'Undone.'; } else return;
+  renderAdvice();
+});
 
 /* ----- save: named projects kept on this device ----- */
 const nameInput = one('[data-name]'), savedList = one('[data-saved]');
@@ -997,7 +1129,7 @@ one('[data-save-form]').addEventListener('submit', (e) => {
   say(at >= 0 ? `Updated “${proj.name}”.` : `Saved “${proj.name}”.`);
 });
 function load(next) {
-  edit('open', () => { proj = sanitize(next); sel = { t: 'src' }; tabFor.src = proj.parts.length ? 'q' : 'add'; });
+  edit('open', () => { proj = sanitize(next); sel = { t: 'src' }; tabFor.src = proj.parts.length ? 'pump' : 'add'; });
   nameInput.value = proj.name;
   fit();
 }
@@ -1104,7 +1236,7 @@ function markings(g) {
   };
   // pipes carry their size, outlets their name and reach; fittings just the number, the table has the rest
   const words = (o) => (o.kind === 'pipe' ? `${o.d} mm × ${o.part.l} m` : o.dev ? `${KINDS[o.kind].short}${o.dev.n ? ` ${o.part.dl} m` : ` r ${o.dev.r.toFixed(1)} m`}` : '');
-  mark([-1.1 * PUMP, 0.3 * PUMP, 0], 'P', `Pump ${trim(proj.src.p)} bar`);
+  mark([-1.1 * PUMP, 0.3 * PUMP, 0], 'P', `${res.sum.pump.name} pump`);
   // pipes and outlets get first pick of the space, fittings fill in after
   const numbered = res.order.map((o, i) => [o, i + 1]);
   for (const [o, no] of numbered) if (o.kind === 'pipe' || o.dev) mark(o.dev ? [o.base[0], o.base[1] + HEAD[o.kind], o.base[2]] : o.anchor, no, words(o));
@@ -1120,13 +1252,14 @@ function fillReport() {
   const both = (o, fn) => o.outs.map(fn).join(' / ');
   const no = new Map(res.order.map((o, i) => [o, i + 1]));
   const devs = res.order.filter((o) => o.dev);
+  const { need, list } = advice, order = bill(proj, res), turns = need && !need.ok ? zones(proj) : undefined;
   const wets = (d) => (d.n ? `${d.n} drippers, ${d.perM.toFixed(1)} L/h per m` : `r ${d.r.toFixed(1)} m${d.arc < 360 ? `, ${d.arc}°` : ''} (${d.area.toFixed(0)} m²)`);
   one('[data-report]').innerHTML = `
     <h1>Pipe network${proj.name ? ` — ${esc(proj.name)}` : ''}</h1>
     <p class="meta">Hazen–Williams · ${new Date().toLocaleDateString(undefined, { dateStyle: 'long' })}</p>
     ${shot ? `<img alt="" src="${shot}" /><p class="cap">Schematic, not to scale. Numbers match the tables below; P is the pump. Shaded ground is what each outlet wets.</p>` : ''}
     <h2>Summary</h2>
-    <table>${sum.demand ? row('Flow the outlets take', `${f2(sum.q)} m³/h (${(sum.q / 3.6).toFixed(2)} L/s)`) + row('Pump set to give', `${trim(sum.cap)} m³/h${sum.short ? ' — too small' : ''}`) : row('Pump flow', `${trim(sum.q)} m³/h (${(sum.q / 3.6).toFixed(2)} L/s)`)}${row('Pump pressure', `${trim(sum.p)} bar`)}${row('Pipe', `${sum.pipes} runs, ${trim(sum.pipeLen)} m`)}${row('Fittings', sum.fittings)}${sum.demand ? row('Water outlets', devs.length) : ''}${sum.lowest ? row(sum.demand ? 'Lowest outlet pressure' : 'Lowest open-end pressure', `${f2(sum.lowest.bar)} bar${sum.lowest.title ? ` (${sum.lowest.title})` : ''}`) : row('Outlets', 'none: every end is capped')}${sum.fastest ? row('Fastest pipe', `${f2(sum.fastest.v)} m/s (${sum.fastest.title})`) : ''}</table>
+    <table>${row('Pump', `${sum.pump.name} (${sum.pump.kw} kW), ${sum.pump.out} mm (${sum.pump.inch}) delivery`)}${row(sum.demand ? 'Flow the outlets take' : 'Design flow', `${f2(sum.q)} m³/h (${(sum.q / 3.6).toFixed(2)} L/s)`)}${row('Pressure at the pump at that flow', `${f2(sum.p)} bar`)}${need ? row('Pump duty for rated pressure at every outlet', `${flowText(need.q)} at ${f2(need.bar)} bar — this pump ${need.ok ? 'meets it' : 'does not meet it'}`) : ''}${row('Pipe', `${sum.pipes} runs, ${trim(sum.pipeLen)} m`)}${row('Fittings', sum.fittings)}${sum.demand ? row('Water outlets', devs.length) : ''}${sum.lowest ? row(sum.demand ? 'Lowest outlet pressure' : 'Lowest open-end pressure', `${f2(sum.lowest.bar)} bar${sum.lowest.title ? ` (${sum.lowest.title})` : ''}`) : row('Outlets', 'none: every end is capped')}${sum.fastest ? row('Fastest pipe', `${f2(sum.fastest.v)} m/s (${sum.fastest.title})`) : ''}</table>
     <h2>Parts, from the pump downstream</h2>
     <table><thead><tr><th>No.</th><th>Part</th><th>Size</th><th class="n">Flow m³/h</th><th class="n">Velocity m/s</th><th class="n">Loss bar</th><th class="n">Pressure after, bar</th><th>Check</th></tr></thead>
     <tbody>${res.order.map((o) => `<tr><td>${no.get(o)}</td><td>${o.title}${o.kind === 'tee' ? ' (run / branch)' : ''}</td><td>${size(o)}</td><td class="n">${o.kind === 'tee' ? both(o, (x) => trim(x.q, 2)) : trim(o.q, 3)}</td><td class="n">${f2(o.v)}</td><td class="n">${both(o, (x) => fBar(x.loss * BAR)) || '–'}</td><td class="n">${both(o, (x) => f2(x.h * BAR)) || f2(o.low * BAR)}</td><td>${o.label}</td></tr>`).join('')}</tbody></table>
@@ -1136,7 +1269,13 @@ function fillReport() {
     ${res.ends.length ? `<h2>Open ends</h2>
     <table><thead><tr><th>After</th><th class="n">Flow m³/h</th><th class="n">Pressure bar</th><th class="n">Height m</th></tr></thead>
     <tbody>${res.ends.map((e) => `<tr><td>${e.id ? `${no.get(res.parts.get(e.id))}. ${res.parts.get(e.id).title}` : 'Pump'}${e.port ? ' (branch)' : ''}</td><td class="n">${sum.demand ? 'dry' : trim(e.q, 2)}</td><td class="n">${f2(e.bar)}</td><td class="n">${trim(e.z)}</td></tr>`).join('')}</tbody></table>` : ''}
-    <p class="fine">Indicative only. Pipe friction by Hazen–Williams; fittings by K × v² / 2g with typical K values for fully open valves. ${sum.demand ? 'Outlet flow and throw are scaled from typical catalogue figures at rated pressure (flow with the square root of pressure, throw with pressure to the power 0.4; pressure-compensating outlets hold their flow). Application rate is at head-to-head square spacing. Pump pressure is taken as constant.' : 'No water outlets are fitted, so the pump flow is shared out to the open ends as set at each tee.'} Final sizing should be confirmed per project in design software and against the chosen products' own charts.</p>`;
+    <h2>Design check</h2>
+    ${list.length ? `<ul>${list.map((x) => `<li>${esc(x.text)}${x.fix ? ` Suggested: ${esc(x.fix.label.toLowerCase())}.` : ''}</li>`).join('')}</ul>` : '<p>Nothing to fix. Every pipe and outlet is inside its range.</p>'}
+    ${turns ? `<p>This pump cannot run every outlet at once. It can run them as ${turns.length} zones, one after another:</p><ol>${turns.map((z) => `<li>${flowText(z.q)} at ${f2(z.bar)} bar: ${esc(z.titles.join(', '))}</li>`).join('')}</ol>` : ''}
+    <h2>Materials</h2>
+    <table><thead><tr><th>Item</th><th class="n">Quantity</th></tr></thead>
+    <tbody><tr><td>${order.pump}</td><td class="n">1</td></tr>${order.pipes.map((p) => `<tr><td>${p.d} mm ${p.name} pipe</td><td class="n">${trim(p.n)} m</td></tr>`).join('')}${order.fittings.map((f) => `<tr><td>${f.d} mm ${f.name.toLowerCase()}</td><td class="n">${f.n}</td></tr>`).join('')}${order.outlets.map((o) => `<tr><td>${o.name}, ${o.detail}</td><td class="n">${o.n}</td></tr>`).join('')}</tbody></table>
+    <p class="fine">Indicative only. Pump pressure from a typical curve for its size. Pipe friction by Hazen–Williams; fittings by K × v² / 2g with typical K values for fully open valves. ${sum.demand ? 'Outlet flow and throw are scaled from typical catalogue figures at rated pressure (flow with the square root of pressure, throw with pressure to the power 0.4; pressure-compensating outlets hold their flow). Application rate is at head-to-head square spacing.' : 'No water outlets are fitted, so the design flow is shared out to the open ends as set at each tee.'} Final sizing should be confirmed per project in design software and against the chosen products' own charts.</p>`;
 }
 const local = ['localhost', '127.0.0.1', ''].includes(location.hostname);
 projectSheet.addEventListener('click', async (e) => {
