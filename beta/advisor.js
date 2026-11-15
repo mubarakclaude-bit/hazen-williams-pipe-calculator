@@ -1,5 +1,5 @@
 /* ---------- Flo: the advisor — sizes pipes, picks the pump, checks the design, lists the materials (no DOM) ---------- */
-import { BAR, KINDS, MATERIALS, PUMPS, SIZES, V_GUIDE, V_HIGH, V_LOW, addPart, clamp, outletAt, pumpHead, rated, solve, velocity, wants } from './network.js';
+import { BAR, COVERS, KINDS, MATERIALS, PUMPS, SIZES, V_GUIDE, V_HIGH, V_LOW, addPart, clamp, outletAt, pumpHead, rated, solve, velocity, wants } from './network.js?v=6';
 
 const LAST = SIZES[SIZES.length - 1];
 const flowText = (q) => (q >= 0.1 ? `${q.toFixed(2)} m³/h` : `${Math.round(q * 1000)} L/h`);
@@ -67,6 +67,80 @@ export function zones(proj) {
   return out;
 }
 
+/* ----- coverage: where the water from two outlets lands on the same ground ----- */
+// Each sprinkler wets a circle, or a slice of one, on the ground. Distances are real metres, measured along the pipes.
+const spread = (o) => ({ x: o.real[0], y: o.real[2], r: o.dev.r, a: Math.atan2(o.aim[2], o.aim[0]), arc: o.dev.arc * Math.PI / 180 });
+const inside = (s, x, y) => {
+  const dx = x - s.x, dy = y - s.y;
+  if (dx * dx + dy * dy > s.r * s.r) return false;
+  if (s.arc >= 6.28) return true;
+  const off = Math.abs(((Math.atan2(dy, dx) - s.a + 3 * Math.PI) % (2 * Math.PI)) - Math.PI);
+  return off <= s.arc / 2 + 1e-9;
+};
+// the share of one outlet's ground that the other also wets, sampled evenly over its slice
+function shared(s, t) {
+  let hit = 0, all = 0;
+  for (let i = 0; i < 8; i++) {
+    const rr = s.r * Math.sqrt((i + 0.5) / 8);
+    for (let k = 0; k < 24; k++) {
+      const ang = s.a - s.arc / 2 + s.arc * (k + 0.5) / 24;
+      all++;
+      if (inside(t, s.x + Math.cos(ang) * rr, s.y + Math.sin(ang) * rr)) hit++;
+    }
+  }
+  return hit / all;
+}
+// With head-to-head spacing, sprinklers of one kind are meant to throw to each other: only those closer than that, or two
+// different kinds watering the same ground at different rates, still count.
+const CLOSE = 0.8;             // nearer than 80% of the throw is more overlap than head-to-head needs
+export function overlaps(res, spacing = 'apart') {
+  const wet = res.order.filter((o) => o.dev && !o.off && o.dev.q > 0 && o.dev.r > 0 && KINDS[o.kind].dev.rain);
+  const out = [];
+  for (let i = 0; i < wet.length; i++) {
+    for (let j = i + 1; j < wet.length; j++) {
+      const a = wet[i], b = wet[j], sa = spread(a), sb = spread(b);
+      const gap = Math.hypot(sa.x - sb.x, sa.y - sb.y);
+      if (gap >= sa.r + sb.r) continue;
+      const area = Math.max(shared(sa, sb) * a.dev.area, shared(sb, sa) * b.dev.area);
+      if (area <= 0.05) continue;
+      let why = 'apart';
+      if (spacing === 'h2h') {
+        if (a.kind !== b.kind) why = 'mixed';
+        else if (gap < CLOSE * Math.max(sa.r, sb.r)) why = 'close';
+        else continue;
+      }
+      out.push({ a, b, gap, area, why });
+    }
+  }
+  return out;
+}
+// The gentlest change that keeps their water apart: first the radius screws alone, then smaller nozzles as well,
+// choosing whatever leaves the two throwing the furthest. Nothing, if even the smallest nozzles turned fully down still meet.
+function separate(pair) {
+  const { a, b, gap } = pair;
+  const ways = (o) => {
+    const list = [];
+    for (let size = o.part.size; size >= 0; size--) for (const cov of COVERS) list.push({ size, cov, r: outletAt({ ...o.part, size, cov }, o.dev.bar).r });
+    return list;
+  };
+  let best = null;
+  for (const wa of ways(a)) for (const wb of ways(b)) {
+    if (wa.r + wb.r > gap) continue;
+    const swaps = (wa.size !== a.part.size) + (wb.size !== b.part.size);
+    // fewer nozzle swaps first, then the most throw kept
+    if (!best || swaps < best.swaps || (swaps === best.swaps && wa.r + wb.r > best.reach)) best = { wa, wb, swaps, reach: wa.r + wb.r };
+  }
+  if (!best) return null;
+  const say = (o, w) => {
+    if (w.size === o.part.size && w.cov === (o.part.cov || 100)) return '';
+    const nozzle = w.size !== o.part.size ? ` the ${KINDS[o.kind].dev.sizes[w.size].name} nozzle` : '';
+    return `${o.title}${nozzle}${nozzle ? ' at' : ' to'} ${w.cov}%`;
+  };
+  const words = [say(a, best.wa), say(b, best.wb)].filter(Boolean).join(', ');
+  const ida = a.part.id, idb = b.part.id, { wa, wb } = best;
+  return { label: best.swaps ? `Fit ${words}` : `Turn ${words}`, apply: (p) => { Object.assign(p.parts.find((x) => x.id === ida), { size: wa.size, cov: wa.cov }); Object.assign(p.parts.find((x) => x.id === idb), { size: wb.size, cov: wb.cov }); } };
+}
+
 /* ----- the design check: what is wrong, in plain words, with a fix where one tap can make it ----- */
 export function check(proj, res) {
   const { sum } = res, list = [];
@@ -110,6 +184,21 @@ export function check(proj, res) {
   const spent = res.order.find((o) => !o.dev && o.low < 0);
   if (spent) say('bad', `The pressure runs out at ${spent.title.toLowerCase()}: this pump cannot push the water that far or that high.`, { t: 'part', id: spent.part.id }, null);
 
+  for (const pair of overlaps(res, proj.spacing)) {
+    const { a, b, gap, area, why } = pair, apart = (a.dev.r + b.dev.r - gap).toFixed(1);
+    if (why === 'close') {
+      const reach = Math.max(a.dev.r, b.dev.r);
+      say('warn', `${a.title} and ${b.title} are closer than head-to-head: ${gap.toFixed(1)} m apart while they throw ${a.dev.r.toFixed(1)} m and ${b.dev.r.toFixed(1)} m. Head-to-head puts them about ${reach.toFixed(1)} m apart, so each just reaches the other; any closer overwaters the middle.`, { t: 'part', id: a.part.id }, null);
+      continue;
+    }
+    const fix = separate(pair);
+    if (why === 'mixed') {
+      say('warn', `${a.title} and ${b.title} water the same ${area.toFixed(1)} m² at different rates (${a.dev.rain.toFixed(0)} and ${b.dev.rain.toFixed(0)} mm/h), so part of it gets too much or too little. Keep different kinds of sprinkler on their own ground.`, { t: 'part', id: a.part.id }, fix);
+      continue;
+    }
+    say('warn', `${a.title} and ${b.title} overlap: about ${area.toFixed(1)} m² gets water from both. They are ${gap.toFixed(1)} m apart and throw ${a.dev.r.toFixed(1)} m and ${b.dev.r.toFixed(1)} m.${fix ? '' : ` Move them ${apart} m further apart, use smaller nozzles, or turn one to face away.`}`, { t: 'part', id: a.part.id }, fix);
+  }
+
   const dry = sum.demand ? res.ends : [];
   if (dry.length) say('info', `${dry.length} open end${dry.length > 1 ? 's are' : ' is'} dry. Cap ${dry.length > 1 ? 'them' : 'it'}, or fit an outlet.`, { t: 'end', id: dry[0].id, port: dry[0].port },
     { label: dry.length > 1 ? 'Cap them' : 'Cap it', apply: (p) => { for (const e of dry) addPart(p, { id: e.id, port: e.port }, 'cap'); } });
@@ -122,8 +211,8 @@ export function bill(proj, res) {
   const pipes = new Map(), fittings = new Map(), outlets = new Map();
   for (const o of res.order) {
     if (o.kind === 'pipe') tally(pipes, `${o.d}:${o.m}`, { d: o.d, name: MATERIALS[o.m].name }, o.part.l);
-    else if (o.dev) tally(outlets, `${o.kind}:${o.part.size}:${o.part.arc || ''}:${o.part.reg}:${o.part.dl || ''}:${o.part.gap || ''}`, { name: KINDS[o.kind].name,
-      detail: [o.dev.size.name, o.dev.arc < 360 ? `${o.dev.arc}°` : '', o.dev.n ? `${o.part.dl} m, drippers every ${o.part.gap} cm` : '', o.part.reg ? 'with regulator' : ''].filter(Boolean).join(', ') });
+    else if (o.dev) tally(outlets, `${o.kind}:${o.part.size}:${o.part.arc || ''}:${o.part.cov || ''}:${o.part.reg}:${o.part.dl || ''}:${o.part.gap || ''}`, { name: KINDS[o.kind].name,
+      detail: [o.dev.size.name, o.dev.arc < 360 ? `${o.dev.arc}°` : '', o.dev.n ? `${o.part.dl} m, drippers every ${o.part.gap} cm` : '', o.part.cov && o.part.cov < 100 ? `throw turned to ${o.part.cov}%` : '', o.part.reg ? 'with regulator' : ''].filter(Boolean).join(', ') });
     else tally(fittings, `${o.kind}:${o.d}`, { d: o.d, name: KINDS[o.kind].name });
   }
   const sorted = (rows) => [...rows.values()].sort((a, b) => (b.d || 0) - (a.d || 0) || a.name.localeCompare(b.name));

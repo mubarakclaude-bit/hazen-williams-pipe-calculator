@@ -86,8 +86,9 @@ const OUTLETS = {
 for (const [kind, dev] of Object.entries(OUTLETS)) KINDS[kind] = { name: dev.name, short: dev.short, dev, term: true };
 export const ARCS = [360, 180, 90];
 export const GAPS = [20, 30, 40, 50, 100];        // drip emitter spacing, cm
+export const COVERS = [100, 90, 80, 75];          // a sprinkler's radius screw: how far its throw can be turned down, in % of the nozzle's throw
 const DRIP_BORE = 13.6;                            // mm, inside a 16 mm drip line
-const OUTLET_DEFAULTS = (kind) => { const dev = KINDS[kind].dev; return { size: dev.def, reg: 0, ...(dev.arc ? { arc: 360 } : {}), ...(dev.line ? { dl: FIELDS.dl.def, gap: 30, bury: 0 } : {}) }; };
+const OUTLET_DEFAULTS = (kind) => { const dev = KINDS[kind].dev; return { size: dev.def, reg: 0, ...(dev.rain ? { cov: 100 } : {}), ...(dev.arc ? { arc: 360 } : {}), ...(dev.line ? { dl: FIELDS.dl.def, gap: 30, bury: 0 } : {}) }; };
 // the least pressure an outlet should be designed for: its rated pressure, or for one that holds its flow, where that begins
 export const wants = (kind) => { const dev = KINDS[kind].dev; return dev.pc ? dev.pmin : dev.p0; };
 
@@ -105,7 +106,7 @@ export function outletAt(part, inlet) {
   }
   const ratio = bar <= 0 ? 0 : dev.pc ? Math.min(1, bar / dev.pmin) : bar / dev.p0;
   const q = size.q * (dev.byArc ? share : 1) * Math.sqrt(ratio);
-  const r = size.r * Math.min(1.1, Math.pow(ratio, 0.4));
+  const r = size.r * Math.min(1.1, Math.pow(ratio, 0.4)) * (dev.rain ? (part.cov || 100) / 100 : 1);
   // application rate at head-to-head square spacing, the figure sprinkler charts quote
   const rain = dev.rain && r > 0 ? 1000 * q / (share * r * r) : 0;
   return { bar: inlet, at: bar, reg, arc, size, q, r, area: share * Math.PI * r * r, rain };
@@ -134,7 +135,8 @@ export const velocity = (qm3h, dmm) => (qm3h / 3600) / (Math.PI * (dmm / 1000) *
 export const hazen = (qm3h, dmm, L, C) => (10.67 * L * Math.pow(qm3h / 3600, 1.852)) / (Math.pow(C, 1.852) * Math.pow(dmm / 1000, 4.8704));
 
 /* ----- the project: a pump and a tree of parts, each hanging off its upstream part's port ----- */
-export const blank = () => ({ name: '', src: { pump: PUMP_DEFAULT, q: FIELDS.q.def }, parts: [], nid: 1 });
+// spacing: 'apart' keeps every outlet's water off its neighbours' ground; 'h2h' is head-to-head, where lawn sprinklers throw to each other on purpose
+export const blank = () => ({ name: '', spacing: 'apart', src: { pump: PUMP_DEFAULT, q: FIELDS.q.def }, parts: [], nid: 1 });
 
 const child = (proj, up, port) => proj.parts.find((p) => p.up === up && p.port === port);
 const byId = (proj, id) => proj.parts.find((p) => p.id === id);
@@ -180,6 +182,7 @@ export function sanitize(raw) {
   const proj = blank();
   if (!raw || typeof raw !== 'object') return proj;
   proj.name = String(raw.name || '').slice(0, 40);
+  proj.spacing = raw.spacing === 'h2h' ? 'h2h' : 'apart';
   proj.src.q = clamp('q', raw.src?.q);
   proj.src.pump = PUMPS[raw.src?.pump] ? Number(raw.src.pump) : PUMP_DEFAULT;
   const kids = new Map();
@@ -203,6 +206,7 @@ export function sanitize(raw) {
       const dev = KINDS[r.kind].dev, def = OUTLET_DEFAULTS(r.kind);
       part.size = dev.sizes[r.size] ? Number(r.size) : def.size;
       part.reg = r.reg ? 1 : 0;
+      if (dev.rain) part.cov = COVERS.includes(r.cov) ? r.cov : 100;
       if (dev.arc) part.arc = ARCS.includes(r.arc) ? r.arc : 360;
       if (dev.line) Object.assign(part, { dl: clamp('dl', r.dl), gap: GAPS.includes(r.gap) ? r.gap : 30, bury: r.bury ? 1 : 0 });
     }
@@ -235,7 +239,7 @@ function turned(f, turn, deg) {
 
 // The picture keeps short lengths true to each other, so a 50 cm piece is half a 1 m piece and a 5 cm nipple looks like one;
 // long runs are drawn shorter and shorter so a 500 m main still fits. Up close, 1 m of pipe is 1.6 units; bores are drawn wider than life.
-const UNIT = 1.6, BEYOND = 6;
+const UNIT = 1.6, BEYOND = 25;                 // nearly true to scale up to about 25 m, so coverage circles and the gaps between outlets agree
 export const visLen = (l) => UNIT * BEYOND * Math.log(1 + l / BEYOND);
 export const visR = (dmm) => 0.1 + 0.34 * Math.sqrt((dmm - 16) / 234);
 const bendR = (r) => r * 2;                        // fittings are sized to the pipe they sit on
@@ -315,21 +319,22 @@ function pass(proj, kids, demand, takes, head) {
   };
 
   // one run of parts in series; a tee starts another run for its branch
-  function run(up, port, f, h, z, q, ref) {
+  // `at` is where this run starts on the ground in real metres; the drawing compresses long pipes, the coverage checks need the truth
+  function run(up, port, f, h, z, q, ref, at) {
     for (;;) {
       const part = kids.get(up * 2 + port);
       if (!part) {
         const bar = h * BAR;
         const state = bar < 0 ? 'bad' : q <= 0 ? 'idle' : bar < P_LOW ? 'warn' : 'ok';
         const bore = ref ? ref.d : FIELDS.d.def;
-        res.ends.push({ id: up, port, f, q, h, z, bar, state, at: add(f.p, f.d, 0.45), v: velocity(q, bore), r: visR(bore) });
+        res.ends.push({ id: up, port, f, q, h, z, bar, state, at: add(f.p, f.d, 0.45), v: velocity(q, bore), r: visR(bore), real: at });
         return;
       }
       const k = KINDS[part.kind];
       const size = part.kind === 'pipe' ? part : ref || sizeAhead(part) || { d: FIELDS.d.def, m: 0 };
       const r = visR(size.d), R = bendR(r);
       const v = velocity(q, size.d);
-      const o = { part, kind: part.kind, n: (counts[part.kind] = (counts[part.kind] || 0) + 1), q, v, d: size.d, m: size.m, r, R, f, hin: h, zin: z };
+      const o = { part, kind: part.kind, n: (counts[part.kind] = (counts[part.kind] || 0) + 1), q, v, d: size.d, m: size.m, r, R, f, hin: h, zin: z, real: at };
 
       if (part.kind === 'pipe') {
         const loss = hazen(q, part.d, part.l, MATERIALS[part.m].C);
@@ -403,15 +408,16 @@ function pass(proj, kids, demand, takes, head) {
       res.order.push(o);
       if (k.term) return;
 
-      if (part.kind === 'tee') { const b = o.outs[1]; run(part.id, 1, b.f, b.h, b.z, b.q, size); }
+      if (part.kind === 'tee') { const b = o.outs[1]; run(part.id, 1, b.f, b.h, b.z, b.q, size, at); }
       const a = o.outs[0];
+      if (part.kind === 'pipe') at = add(at, f.d, part.l);          // fittings are short enough to leave out
       up = part.id; port = 0; f = a.f; h = a.h; z = a.z; q = a.q; ref = size;
     }
   }
   const flowing = demand ? need(0, 0) > 0 : alive(0, 0);
   const q = demand ? need(0, 0) : flowing ? proj.src.q : 0;
   const pump = PUMPS[proj.src.pump], h0 = head ?? pumpHead(proj.src.pump, q);     // the pump gives what its curve allows at this flow
-  run(0, 0, SOURCE, h0, 0, q, null);
+  run(0, 0, SOURCE, h0, 0, q, null, [0, 0, 0]);
 
   const pipes = res.order.filter((o) => o.kind === 'pipe');
   const devs = res.order.filter((o) => o.dev && !o.off);

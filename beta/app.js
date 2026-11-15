@@ -1,9 +1,9 @@
 /* ---------- Flo: build a pipe network in 3D, with live velocity and pressure on every part ---------- */
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { ARCS, BAR, FIELDS, GAPS, KINDS, MATERIALS, PUMPS, TURNS, V_GUIDE, V_HIGH, V_LOW, addPart, blank, clamp, removePart, sanitize, solve } from './network.js';
-import { autoSize, bill, check, zones } from './advisor.js';
-import { DEMO_NAME, demoProject } from './demo.js';
+import { ARCS, BAR, COVERS, FIELDS, GAPS, KINDS, MATERIALS, PUMPS, TURNS, V_GUIDE, V_HIGH, V_LOW, addPart, blank, clamp, removePart, sanitize, solve } from './network.js?v=6';
+import { autoSize, bill, check, overlaps, zones } from './advisor.js?v=6';
+import { DEMO_NAME, demoProject } from './demo.js?v=6';
 
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const one = (s, root = document) => root.querySelector(s);
@@ -11,7 +11,7 @@ const all = (s, root = document) => [...root.querySelectorAll(s)];
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const TICK = 10;                   // ruler px per step, mirrors --tick in styles.css
 const STORE = 'hw3d-project', SAVED = 'hw3d-projects';
-const MAX_FIT = 120;               // past this the view stops zooming out and follows the newest part instead
+const MAX_FIT = 200;               // past this the view stops zooming out and follows the newest part instead
 
 const minus = (s) => s.replace('-', '−');
 const f2 = (n) => minus(Math.abs(n) < 100 ? n.toFixed(2) : n.toFixed(0));
@@ -34,7 +34,8 @@ if (shared.has('p')) {
 }
 
 let res = solve(proj);
-let advice = check(proj, res);    // what the advisor makes of the design as it stands
+let advice = check(proj, res);
+let clash = new Map();             // outlet id → the outlets whose water lands on the same ground    // what the advisor makes of the design as it stands
 let sel = { t: 'src' };            // the pump {t:'src'}, a part {t:'part', id} or an open end {t:'end', id, port}
 let mode = 'pressure';             // what the pipe colour shows
 const tabFor = proj.parts.length ? {} : { src: 'add' };   // last tab used for each kind of selection
@@ -63,6 +64,11 @@ function select(next) { sel = next; refresh(); }
 function refresh({ typing } = {}) {
   res = solve(proj);
   advice = check(proj, res);
+  clash = new Map();
+  for (const { a, b } of overlaps(res, proj.spacing)) {
+    clash.set(a.part.id, [...(clash.get(a.part.id) || []), b.title]);
+    clash.set(b.part.id, [...(clash.get(b.part.id) || []), a.title]);
+  }
   if (sel.t === 'part' && !res.parts.has(sel.id)) sel = { t: 'src' };
   if (sel.t === 'end' && !res.ends.some((e) => e.id === sel.id && e.port === sel.port)) sel = { t: 'src' };
   try { localStorage.setItem(STORE, JSON.stringify(proj)); } catch {}
@@ -345,8 +351,9 @@ const dripPoints = (o) => Math.min(20, Math.max(3, Math.round(o.reach / 0.9))); 
 function wetted(o) {
   const dev = KINDS[o.kind].dev, out = [];
   if (o.dev.q <= 0) return out;
-  const wash = () => new THREE.MeshBasicMaterial({ color: theme.water, transparent: true, opacity: 0.15, depthWrite: false, side: THREE.DoubleSide });
-  const edge = () => new THREE.MeshBasicMaterial({ color: theme.water, transparent: true, opacity: 0.6, depthWrite: false, side: THREE.DoubleSide });
+  const tint = clash.has(o.part.id) ? theme.warn : theme.water;     // amber where this water lands on another outlet's ground
+  const wash = () => new THREE.MeshBasicMaterial({ color: tint, transparent: true, opacity: 0.15, depthWrite: false, side: THREE.DoubleSide });
+  const edge = () => new THREE.MeshBasicMaterial({ color: tint, transparent: true, opacity: 0.6, depthWrite: false, side: THREE.DoubleSide });
   const lay = (mesh, x, z) => { mesh.rotation.x = -Math.PI / 2; mesh.position.set(x, o.ground, z); mesh.renderOrder = 1; return mesh; };
   if (dev.line) {
     const strip = new THREE.Mesh(new THREE.PlaneGeometry(o.reach, 0.5), wash());
@@ -824,7 +831,10 @@ function tabsFor() {
     const size = choice('size', dev.line ? 'Dripper' : 'Nozzle', part, dev.sizes.map((s, i) => ({ v: i, name: s.name, short: s.name, sub: dev.line ? 'each' : `${flowText(s.q)} · ${s.r} m` })));
     if (dev.line) return [num('dl', 'Length', part), size, choice('gap', 'Spacing', part, GAPS.map((g) => ({ v: g, name: `Every ${g} cm`, short: `${g} cm` }))), choice('bury', 'Laid', part, [{ v: 0, name: 'On the surface', short: 'Surface' }, { v: 1, name: 'Buried', short: 'Buried', sub: 'sub-surface' }]), choice('reg', 'Regulator', part, [{ v: 0, name: 'None', short: 'None' }, { v: 1, name: 'Fitted', short: 'Fitted', sub: `holds ${dev.p0} bar` }])];
     const reg = choice('reg', 'Regulator', part, [{ v: 0, name: 'None', short: 'None' }, { v: 1, name: 'Fitted', short: 'Fitted', sub: `holds ${dev.p0} bar` }]);
-    return dev.arc ? [size, choice('arc', 'Arc', part, ARCS.map((a) => ({ v: a, name: a === 360 ? 'Full circle' : a === 180 ? 'Half circle' : 'Quarter circle', short: `${a}°`, sub: `${a}°` }))), reg] : [size, reg];
+    // how far it throws: the radius screw turns a sprinkler down to three quarters of its nozzle's throw
+    const o = res.parts.get(sel.id), full = o && o.dev.r ? o.dev.r / ((part().cov || 100) / 100) : 0;
+    const cover = dev.rain ? [choice('cov', 'Coverage', part, COVERS.map((c) => ({ v: c, name: c === 100 ? 'Full throw' : `${c}%`, short: `${c}%`, sub: full ? `r ${(full * c / 100).toFixed(1)} m` : '' })))] : [];
+    return dev.arc ? [size, choice('arc', 'Arc', part, ARCS.map((a) => ({ v: a, name: a === 360 ? 'Full circle' : a === 180 ? 'Half circle' : 'Quarter circle', short: `${a}°`, sub: `${a}°` }))), ...cover, reg] : [size, ...cover, reg];
   }
   if (kind === 'pipe') return [num('l', 'Length', part), num('d', 'Diameter', part), choice('m', 'Material', part, MATERIALS.map((m, i) => ({ v: i, name: m.name, short: m.short, sub: `C ${m.C}` }))), ...tail];
   if (k.angle) return [choice('turn', 'Turns', part, turns), ...tail];
@@ -903,7 +913,9 @@ function describe() {
   if (o.dev) {
     const d = o.dev, why = o.state === 'ok' ? null : o.why;
     const facts = d.n ? [`${d.n} drippers give ${flowText(d.q)}`, `${f2(d.bar)} bar in, ${f2(d.endBar)} at the far end`]
-      : [`${flowText(d.q)} at ${f2(d.bar)} bar${d.reg ? `, regulated to ${f2(d.at)}` : ''}`, `throws ${d.r.toFixed(1)} m${d.arc < 360 ? ` over ${d.arc}°` : ''}`, d.rain ? `${d.rain.toFixed(0)} mm/h` : null];
+      : [`${flowText(d.q)} at ${f2(d.bar)} bar${d.reg ? `, regulated to ${f2(d.at)}` : ''}`, `covers ${d.area.toFixed(0)} m², ${d.r.toFixed(1)} m${d.arc < 360 ? ` over ${d.arc}°` : ''}`, d.rain ? `${d.rain.toFixed(0)} mm/h` : null];
+    const meets = clash.get(o.part.id);
+    if (meets && o.state === 'ok') return [o.title, 'warn', 'Overlaps', [`water lands on ${meets.join(', ')}'s ground`, ...facts].join(' · ')];
     return [o.title, o.state, o.label, [why, ...facts].filter(Boolean).join(' · ')];
   }
   if (o.kind === 'pipe') return [`${o.title} · ${trim(o.q, 2)} m³/h`, o.state, o.label, [o.state === 'ok' ? null : o.why, `loses ${fBar(a.loss * BAR)} bar`, o.dz ? `${o.dz > 0 ? 'climb costs' : 'drop gives'} ${fBar(Math.abs(o.dz) * BAR)} bar` : null].filter(Boolean).join(' · '), o.tip];
@@ -1074,6 +1086,12 @@ function renderAdvice() {
     : `<p class="duty-k">Pump</p><p class="duty-v">${pump.name} · ${f2(sum.p)} bar at ${trim(sum.q)} m³/h</p><p>Fit water outlets on the open ends and this will show the flow and pressure the pump must give.</p>`}</div>
     <div class="share-row"><button type="button" class="btn btn-primary" data-do="size">Auto-size pipes</button><button type="button" class="btn" data-do="all"${fixable ? '' : ' disabled'}>Apply fixes</button><button type="button" class="btn" data-do="undo"${past.length ? '' : ' disabled'}>Undo</button></div>
     <p class="share-msg" aria-live="polite">${esc(adviceNote)}</p>
+    <h3>Sprinkler spacing</h3>
+    <div class="seg spacing" role="radiogroup" aria-label="Sprinkler spacing">
+      <button type="button" role="radio" data-spacing="apart" aria-checked="${proj.spacing === 'apart'}">Keep apart</button>
+      <button type="button" role="radio" data-spacing="h2h" aria-checked="${proj.spacing === 'h2h'}">Head-to-head</button>
+    </div>
+    <p>${proj.spacing === 'h2h' ? 'Lawn sprinklers throw to each other on purpose, for even watering. Flo only flags heads closer than that, and different kinds of sprinkler sharing ground.' : 'No outlet may wet another\u2019s ground. Every overlap is flagged.'}</p>
     <h3>Checks</h3>
     <ul class="issues">${rows(list, (x, i) => `<li data-s="${x.level}"><button type="button" class="issue" data-goto="${i}"${x.at ? '' : ' disabled'}>${esc(x.text)}</button>${x.fix ? `<button type="button" class="btn" data-fix="${i}">${esc(x.fix.label)}</button>` : ''}</li>`) || '<li data-s="ok"><span class="issue">Nothing to fix. Every pipe and outlet is inside its range.</span></li>'}</ul>
     ${turns === undefined ? '' : turns ? `<h3>Watering in turns</h3><p>This pump cannot run every outlet at once. It can run them as ${turns.length} zones, one after another, with a valve on each:</p><ol class="zones">${rows(turns, (z, i) => `<li><b>Zone ${i + 1}</b> · ${flowText(z.q)} at ${f2(z.bar)} bar<span>${esc(z.titles.join(', '))}</span></li>`)}</ol>` : '<h3>Watering in turns</h3><p>Even one outlet at a time is too much for this pump. It needs a bigger pump or wider pipes.</p>'}
@@ -1084,6 +1102,12 @@ one('[data-advice-open]').addEventListener('click', () => { adviceNote = ''; ren
 adviceEl.addEventListener('click', (e) => {
   const go = e.target.closest('[data-goto]'), fix = e.target.closest('[data-fix]'), act = e.target.closest('[data-do]')?.dataset.do;
   if (go) { select(advice.list[go.dataset.goto].at); adviceSheet.close(); return; }
+  const spacing = e.target.closest('[data-spacing]')?.dataset.spacing;
+  if (spacing) {
+    if (spacing !== proj.spacing) { edit('spacing', () => { proj.spacing = spacing; }); adviceNote = spacing === 'h2h' ? 'Now allowing head-to-head overlap between sprinklers of one kind.' : 'Now flagging every overlap.'; }
+    renderAdvice();
+    return;
+  }
   if (fix) {
     const item = advice.list[fix.dataset.fix];
     edit(`fix:${past.length}`, () => item.fix.apply(proj));
@@ -1154,7 +1178,7 @@ one('[data-demo]').addEventListener('click', () => {
   const kept = keep();
   load(demoProject());
   projectSheet.close();
-  toast(kept ? `Demo open. Your work is saved as “${kept}”.` : 'Demo open. Tap any part to see how it works.');
+  toast(`Demo open${kept ? `, and your work is saved as “${kept}”` : ''}. It has a few faults: tap ✦ to find and fix them.`);
 });
 
 function load(next) {
@@ -1289,13 +1313,13 @@ function fillReport() {
     <p class="meta">Flo · Hazen–Williams · ${new Date().toLocaleDateString(undefined, { dateStyle: 'long' })}</p>
     ${shot ? `<img alt="" src="${shot}" /><p class="cap">Schematic, not to scale. Numbers match the tables below; P is the pump. Shaded ground is what each outlet wets.</p>` : ''}
     <h2>Summary</h2>
-    <table>${row('Pump', `${sum.pump.name} (${sum.pump.kw} kW), ${sum.pump.out} mm (${sum.pump.inch}) delivery`)}${row(sum.demand ? 'Flow the outlets take' : 'Design flow', `${f2(sum.q)} m³/h (${(sum.q / 3.6).toFixed(2)} L/s)`)}${row('Pressure at the pump at that flow', `${f2(sum.p)} bar`)}${need ? row('Pump duty for rated pressure at every outlet', `${flowText(need.q)} at ${f2(need.bar)} bar — this pump ${need.ok ? 'meets it' : 'does not meet it'}`) : ''}${row('Pipe', `${sum.pipes} runs, ${trim(sum.pipeLen)} m`)}${row('Fittings', sum.fittings)}${sum.demand ? row('Water outlets', devs.length) : ''}${sum.lowest ? row(sum.demand ? 'Lowest outlet pressure' : 'Lowest open-end pressure', `${f2(sum.lowest.bar)} bar${sum.lowest.title ? ` (${sum.lowest.title})` : ''}`) : row('Outlets', 'none: every end is capped')}${sum.fastest ? row('Fastest pipe', `${f2(sum.fastest.v)} m/s (${sum.fastest.title})`) : ''}</table>
+    <table>${row('Pump', `${sum.pump.name} (${sum.pump.kw} kW), ${sum.pump.out} mm (${sum.pump.inch}) delivery`)}${row(sum.demand ? 'Flow the outlets take' : 'Design flow', `${f2(sum.q)} m³/h (${(sum.q / 3.6).toFixed(2)} L/s)`)}${row('Pressure at the pump at that flow', `${f2(sum.p)} bar`)}${need ? row('Pump duty for rated pressure at every outlet', `${flowText(need.q)} at ${f2(need.bar)} bar — this pump ${need.ok ? 'meets it' : 'does not meet it'}`) : ''}${row('Sprinkler spacing', proj.spacing === 'h2h' ? 'Head-to-head: sprinklers of one kind may throw to each other' : 'Kept apart: no outlet wets another\u2019s ground')}${row('Pipe', `${sum.pipes} runs, ${trim(sum.pipeLen)} m`)}${row('Fittings', sum.fittings)}${sum.demand ? row('Water outlets', devs.length) : ''}${sum.lowest ? row(sum.demand ? 'Lowest outlet pressure' : 'Lowest open-end pressure', `${f2(sum.lowest.bar)} bar${sum.lowest.title ? ` (${sum.lowest.title})` : ''}`) : row('Outlets', 'none: every end is capped')}${sum.fastest ? row('Fastest pipe', `${f2(sum.fastest.v)} m/s (${sum.fastest.title})`) : ''}</table>
     <h2>Parts, from the pump downstream</h2>
     <table><thead><tr><th>No.</th><th>Part</th><th>Size</th><th class="n">Flow m³/h</th><th class="n">Velocity m/s</th><th class="n">Loss bar</th><th class="n">Pressure after, bar</th><th>Check</th></tr></thead>
     <tbody>${res.order.map((o) => `<tr><td>${no.get(o)}</td><td>${o.title}${o.kind === 'tee' ? ' (run / branch)' : ''}</td><td>${size(o)}</td><td class="n">${o.kind === 'tee' ? both(o, (x) => trim(x.q, 2)) : trim(o.q, 3)}</td><td class="n">${f2(o.v)}</td><td class="n">${both(o, (x) => fBar(x.loss * BAR)) || '–'}</td><td class="n">${both(o, (x) => f2(x.h * BAR)) || f2(o.low * BAR)}</td><td>${o.label}</td></tr>`).join('')}</tbody></table>
     ${devs.length ? `<h2>Water outlets</h2>
     <table><thead><tr><th>No.</th><th>Outlet</th><th>Fitted with</th><th class="n">Pressure bar</th><th class="n">Works at bar</th><th class="n">Flow</th><th>Wets</th><th class="n">Rate mm/h</th><th>Check</th></tr></thead>
-    <tbody>${devs.map((o) => { const k = KINDS[o.kind].dev, d = o.dev; return `<tr><td>${no.get(o)}</td><td>${o.title}</td><td>${d.size.name}${d.n ? `, every ${o.part.gap} cm, ${o.part.dl} m${o.part.bury ? ', buried' : ''}` : ''}</td><td class="n">${f2(d.bar)}</td><td class="n">${k.pmin}–${k.pmax}</td><td class="n">${flowText(d.q)}</td><td>${wets(d)}</td><td class="n">${d.rain ? d.rain.toFixed(0) : '–'}</td><td>${o.label}${o.state === 'ok' ? '' : `: ${o.why}`}</td></tr>`; }).join('')}</tbody></table>` : ''}
+    <tbody>${devs.map((o) => { const k = KINDS[o.kind].dev, d = o.dev; return `<tr><td>${no.get(o)}</td><td>${o.title}</td><td>${d.size.name}${o.part.cov && o.part.cov < 100 ? `, throw turned to ${o.part.cov}%` : ''}${d.n ? `, every ${o.part.gap} cm, ${o.part.dl} m${o.part.bury ? ', buried' : ''}` : ''}</td><td class="n">${f2(d.bar)}</td><td class="n">${k.pmin}–${k.pmax}</td><td class="n">${flowText(d.q)}</td><td>${wets(d)}</td><td class="n">${d.rain ? d.rain.toFixed(0) : '–'}</td><td>${o.label}${o.state === 'ok' ? '' : `: ${o.why}`}</td></tr>`; }).join('')}</tbody></table>` : ''}
     ${res.ends.length ? `<h2>Open ends</h2>
     <table><thead><tr><th>After</th><th class="n">Flow m³/h</th><th class="n">Pressure bar</th><th class="n">Height m</th></tr></thead>
     <tbody>${res.ends.map((e) => `<tr><td>${e.id ? `${no.get(res.parts.get(e.id))}. ${res.parts.get(e.id).title}` : 'Pump'}${e.port ? ' (branch)' : ''}</td><td class="n">${sum.demand ? 'dry' : trim(e.q, 2)}</td><td class="n">${f2(e.bar)}</td><td class="n">${trim(e.z)}</td></tr>`).join('')}</tbody></table>` : ''}

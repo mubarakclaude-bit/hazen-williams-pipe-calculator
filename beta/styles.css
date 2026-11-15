@@ -314,6 +314,8 @@ body.opening .app { opacity: 0; transform: scale(.985); }
 .sheet h3 { margin: 18px 0 0; font-size: 13px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
 
 /* the advisor */
+.advice .spacing { display: inline-flex; margin-top: 10px; }
+.advice .spacing button { min-height: 38px; padding: 0 16px; font-size: 13.5px; }
 .duty { padding: 14px 16px; border-radius: 16px; background: var(--tile-2); }
 .duty-k { font-size: 12px !important; letter-spacing: .06em; text-transform: uppercase; }
 .duty-v { margin-top: 2px; font-size: 22px !important; font-weight: 600; letter-spacing: -.02em; color: var(--ink) !important; font-variant-numeric: tabular-nums; }

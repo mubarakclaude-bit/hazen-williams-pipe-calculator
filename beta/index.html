@@ -13,7 +13,7 @@
   <link rel="icon" href="icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="apple-touch-icon.png" />
   <meta name="description" content="Build an irrigation pipe network in 3D and see live velocity and pressure in every pipe and fitting." />
-  <link rel="stylesheet" href="styles.css?v=4" />
+  <link rel="stylesheet" href="styles.css?v=6" />
   <script type="importmap">
     { "imports": {
       "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.min.js",
@@ -163,6 +163,7 @@
     <p>Until a water outlet is fitted, the design flow you set is pushed through the network and shared out at each tee, so you can size the pipes. Once the first sprinkler, bubbler, drip line or fogger is on, every outlet takes what its pressure gives it, each pipe carries the sum of what is downstream, and the pump settles where its curve meets that demand. Open ends are then dry.</p>
     <p>With <b>Profile</b> on, a wall stands on the pipes: its height is the pressure at that point (or the velocity, in the velocity view). It slopes down along a pipe as friction takes its share and steps down at fittings. In the velocity view a thin line marks 1.5 m/s.</p>
     <p>An outlet's flow follows q = q₀ · (P / P₀)<sup>0.5</sup> and its throw r₀ · (P / P₀)<sup>0.4</sup>, from typical catalogue figures at the rated pressure P₀. Bubblers and drip emitters are pressure-compensating: they hold their flow from their minimum pressure upwards. The application rate shown for sprinklers is at head-to-head square spacing. A drip line also loses pressure along its own length.</p>
+    <p><b>Coverage:</b> each sprinkler shows the ground it wets, using real distances along the pipes. Its throw can be turned down to 75% with the radius screw (the Coverage setting). When two outlets wet the same ground, the shaded areas turn amber and the design check says by how much, with the smallest change that keeps them apart: turning the screws down, or a smaller nozzle. On lawns, sprinklers are often spaced head-to-head, each throwing to the next, for even watering: switch the design check to <b>Head-to-head</b> and Flo only flags heads closer than that, or different kinds of sprinkler sharing ground.</p>
     <h3>What the colours mean</h3>
     <ul class="key">
       <li><i style="--c:var(--water)"></i><span><b>Pressure view:</b> teal is the full pump pressure, through green and amber to red where none is left. A pipe fades from one colour to the next as it loses pressure.</span></li>
@@ -217,9 +218,9 @@
   <!-- printed / saved as PDF; hidden on screen -->
   <section class="report" data-report aria-hidden="true"></section>
 
-  <script src="intro.js?v=4"></script>
+  <script src="intro.js?v=6"></script>
   <!-- if the opening ever fails to clear itself, it never stands in the way for long -->
   <script>setTimeout(() => { document.querySelector('[data-intro]')?.remove(); document.body.classList.remove('opening'); }, 4000);</script>
-  <script type="module" src="app.js?v=4" onerror="document.querySelector('[data-fail]').hidden = false"></script>
+  <script type="module" src="app.js?v=6" onerror="document.querySelector('[data-fail]').hidden = false"></script>
 </body>
 </html>

@@ -1,10 +1,11 @@
 /* ---------- Flo: the demo project — a villa garden to explore and learn from (no DOM) ---------- */
-import { addPart, blank, solve } from './network.js';
-import { autoSize, check } from './advisor.js';
+import { addPart, blank, solve } from './network.js?v=6';
+import { autoSize, check } from './advisor.js?v=6';
 
 export const DEMO_NAME = 'Demo · villa garden';
 
-// Laid out the way a crew would build it, then sized and checked by the advisor so it opens with nothing to fix.
+// Laid out the way a crew would build it, sized and checked by the advisor, and then given a few everyday faults
+// for a learner to find in the design check and put right: one at a time, or all at once with Apply fixes.
 export function demoProject() {
   const p = blank();
   p.name = DEMO_NAME;
@@ -21,26 +22,30 @@ export function demoProject() {
   main = add(main, 'e90', { turn: 'L' });
   main = add(main, 'pipe', { l: 6 });
 
-  // the lawn: a lateral of rotors, each on a short riser
+  // the lawn: a lateral of rotors on short risers, half circles all facing the lawn, spaced so their water never meets
   let tee = add(main, 'tee', { turn: 'R' });
   let lateral = branch(tee, 'pipe', { l: 4 });
-  for (let i = 0; i < 3; i++) {
-    const t = add(lateral, 'tee', { turn: i % 2 ? 'L' : 'R' });
-    add(branch(t, 'pipe', { l: 0.5 }), 'rotor', { size: 1, arc: i === 1 ? 360 : 180 });
-    lateral = add(t, 'pipe', { l: 9 });
+  const lawnFeed = lateral;
+  for (let i = 0; i < 2; i++) {
+    const t = add(lateral, 'tee', { turn: 'R' });
+    add(branch(t, 'pipe', { l: 0.5 }), 'rotor', { size: 0, arc: 180 });
+    lateral = add(t, 'pipe', { l: 20 });
   }
-  add(lateral, 'rotor', { size: 1, arc: 90 });
-  main = add(tee, 'pipe', { l: 10 });
+  add(lateral, 'rotor', { size: 0, arc: 90 });
+  main = add(tee, 'pipe', { l: 14 });
 
   // the shrub beds: pop-up sprays along the path edge
+  const sprays = [];
+  let firstGap = null;
   tee = add(main, 'tee', { turn: 'L' });
   lateral = branch(tee, 'pipe', { l: 3 });
   for (let i = 0; i < 3; i++) {
     const t = add(lateral, 'tee', { turn: 'R' });
-    add(branch(t, 'pipe', { l: 0.3 }), 'spray', { size: 2, arc: 180 });
-    lateral = add(t, 'pipe', { l: 3.5 });
+    sprays.push(add(branch(t, 'pipe', { l: 0.3 }), 'spray', { size: 2, arc: 180 }));
+    lateral = add(t, 'pipe', { l: 8 });
+    if (i === 0) firstGap = lateral;
   }
-  add(lateral, 'spray', { size: 2, arc: 90 });
+  sprays.push(add(lateral, 'spray', { size: 2, arc: 90 }));
   main = add(tee, 'pipe', { l: 8 });
 
   // the terrace: up the slope, then bubblers for the trees
@@ -58,6 +63,7 @@ export function demoProject() {
   main = add(tee, 'pipe', { l: 6 });
 
   // the hedge: a drip line behind its own ball valve
+  const beforeHedge = main;
   main = add(main, 'ball');
   main = add(main, 'pipe', { l: 2 });
   add(main, 'drip', { dl: 40, gap: 30 });
@@ -69,5 +75,12 @@ export function demoProject() {
     if (!todo.length) break;
     for (const x of todo) x.fix.apply(p);
   }
+
+  // now the faults, each one the design check finds and can fix:
+  const part = (o) => p.parts.find((x) => x.id === o.id);
+  part(lawnFeed).d = 16;                            // the lawn lateral starts too small, so the water rushes through it
+  for (const s of sprays) part(s).reg = 0;          // the sprays went in without their pressure regulators
+  part(firstGap).l = 5;                             // two sprays set too close together, so their water overlaps
+  addPart(p, { id: beforeHedge.id, port: 0 }, 'tee');   // a spare tee left open, so that end runs dry
   return p;
 }
