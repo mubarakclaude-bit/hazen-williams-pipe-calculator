@@ -1,4 +1,4 @@
-/* ---------- Hazen 3D: pipe network model + hydraulics (no DOM, no drawing) ---------- */
+/* ---------- Flo: pipe network model + hydraulics (no DOM, no drawing) ---------- */
 
 export const G = 9.81;
 export const BAR = 0.0981;            // bar per metre of water
@@ -11,9 +11,9 @@ const stops = (...runs) => runs.flatMap(([from, to, step], i) => Array.from({ le
 
 export const FIELDS = {
   q: { label: 'Design flow', unit: 'm³/h', min: 0.5, max: 120, step: 0.5, def: 12, dec: 1, major: 5, presets: [2, 5, 10, 15, 20, 30, 50, 80, 120] },
-  // length can be typed to the nearest 0.1 m; the ruler is fine near zero and coarser further up
-  l: { label: 'Pipe length', unit: 'm', min: 0.1, max: 1000, step: 0.1, def: 10, dec: 1, plain: true, presets: [0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500],
-       scale: stops([0.1, 2, 0.1], [2, 10, 0.5], [10, 100, 1], [100, 1000, 10]), marks: [0.1, 0.5, 1, 1.5, 2, 3, 4, 5, 6, 7, 8, 9, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000] },
+  // length can be typed to the nearest centimetre, down to 1 cm for a nipple; the ruler stops every 5 cm below a metre and coarser further up
+  l: { label: 'Pipe length', unit: 'm', min: 0.01, max: 1000, step: 0.01, def: 10, dec: 2, plain: true, presets: [0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 20, 50, 100, 200],
+       scale: stops([0.05, 1, 0.05], [1, 2, 0.1], [2, 10, 0.5], [10, 100, 1], [100, 1000, 10]), marks: [0.05, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 5, 6, 7, 8, 9, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000] },
   // diameter is always one of the standard sizes
   d: { label: 'Internal diameter', unit: 'mm', min: 16, max: 250, step: 1, def: 50, dec: 0, snap: true, tick: 30, presets: SIZES, scale: SIZES, marks: SIZES },
   dl: { label: 'Drip line length', unit: 'm', min: 5, max: 300, step: 1, def: 50, dec: 0, major: 10, presets: [10, 20, 30, 50, 80, 100, 150] },
@@ -233,10 +233,12 @@ function turned(f, turn, deg) {
   return { d, u };
 }
 
-// The picture is a schematic: lengths are compressed and bores exaggerated so a 1 m stub and a 500 m main both read.
+// The picture keeps short lengths true to each other, so a 50 cm piece is half a 1 m piece and a 5 cm nipple looks like one;
+// long runs are drawn shorter and shorter so a 500 m main still fits. Up close, 1 m of pipe is 1.6 units; bores are drawn wider than life.
+const UNIT = 1.6, BEYOND = 6;
+export const visLen = (l) => UNIT * BEYOND * Math.log(1 + l / BEYOND);
 export const visR = (dmm) => 0.1 + 0.34 * Math.sqrt((dmm - 16) / 234);
-export const visLen = (l) => 1.4 + 2.4 * Math.log10(1 + l / 2);
-const bendR = (r) => Math.max(0.4, r * 2.2);
+const bendR = (r) => r * 2;                        // fittings are sized to the pipe they sit on
 
 export const SOURCE = { p: [0, 0, 0], d: [1, 0, 0], u: [0, 1, 0] };
 
@@ -376,7 +378,7 @@ function pass(proj, kids, demand, takes, head) {
         o.base = add(f.p, o.aim, 0.3);
         o.ground = f.p[1] - r - 0.03;
         o.anchor = add(o.base, [0, 1, 0], 0.6);
-        o.reach = k.dev.line ? visLen(part.dl) : 0.5 + 0.55 * Math.sqrt(o.dev.r);     // how far it reaches in the picture
+        o.reach = visLen(k.dev.line ? part.dl : o.dev.r);       // how far it reaches, on the same scale as the pipes
         o.tail = k.dev.line ? add(o.base, o.aim, o.reach) : null;
         o.z = z;
       } else {
@@ -393,6 +395,8 @@ function pass(proj, kids, demand, takes, head) {
       if (part.kind === 'pipe' && q > 0) {
         if (v > V_GUIDE) { o.tip = o.fits || null; if (!o.fits && low >= 0) o.why = 'reduce or split the flow'; }
         else if (v < V_LOW && o.fits < part.d) o.tip = o.fits;
+        // slow water in the smallest pipe that fits is just the tail end of a lateral, not a fault
+        if (o.label === 'Slow' && !o.tip) [o.state, o.label, o.why] = ['ok', 'Good', 'slow, but no smaller size would do'];
       }
       o.title = part.kind === 'pipe' || k.dev ? `${k.name} ${o.n}` : k.name;
       res.parts.set(part.id, o);

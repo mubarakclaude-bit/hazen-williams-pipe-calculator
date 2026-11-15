@@ -1,19 +1,20 @@
 /* Mobile first: the 3D space fills the screen, the selected part's controls sit docked in thumb reach. */
 :root {
   color-scheme: dark light;
-  --bg: #0a0e15;
-  --tile: #141a24;
-  --tile-2: #1e2633;
-  --ink: #f3f5f9;
-  --muted: #8d98aa;
+  --bg: #0c0c0d;
+  --tile: #161618;
+  --tile-2: #202023;
+  --ink: #f5f5f4;
+  --muted: #9b9ba1;
   --line: rgba(255, 255, 255, .08);
-  --grid: #263040;          /* ground grid in the 3D view */
-  --accent: #4cb2ff;        /* water + controls */
-  --on-accent: #06121f;
-  --ok: #3ddc97;
-  --warn: #ffb648;
-  --bad: #ff6b5e;
-  --on-state: #0a0e15;
+  --grid: #252528;          /* ground grid in the 3D view */
+  --accent: #f5f5f4;        /* controls: the interface itself stays neutral */
+  --on-accent: #0c0c0d;
+  --water: #3cc8d6;         /* water, and full pressure, in the 3D view */
+  --ok: #3fcf8e;
+  --warn: #f5b544;
+  --bad: #f2685c;
+  --on-state: #0c0c0d;
   --state: var(--ok);
 
   --f: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
@@ -24,34 +25,36 @@
 /* light: when the device asks for it, or when chosen with the theme button (data-theme on <html>) */
 @media (prefers-color-scheme: light) {
   :root:not([data-theme="dark"]) {
-    --bg: #edf1f6;
+    --bg: #f3f3f1;
     --tile: #ffffff;
-    --tile-2: #eef2f7;
-    --ink: #0d1522;
-    --muted: #5c6a7d;
-    --line: rgba(13, 21, 34, .09);
-    --grid: #cfd8e3;
-    --accent: #0a72d1;
+    --tile-2: #ebebe8;
+    --ink: #161618;
+    --muted: #6a6a70;
+    --line: rgba(22, 22, 24, .09);
+    --grid: #d9d9d5;
+    --accent: #161618;
     --on-accent: #ffffff;
-    --ok: #0e8a54;
-    --warn: #b86c00;
-    --bad: #c9382b;
+    --water: #0a8fa0;
+    --ok: #16834f;
+    --warn: #b26a00;
+    --bad: #cf3a2f;
     --on-state: #ffffff;
   }
 }
 :root[data-theme="light"] {
-  --bg: #edf1f6;
+  --bg: #f3f3f1;
   --tile: #ffffff;
-  --tile-2: #eef2f7;
-  --ink: #0d1522;
-  --muted: #5c6a7d;
-  --line: rgba(13, 21, 34, .09);
-  --grid: #cfd8e3;
-  --accent: #0a72d1;
+  --tile-2: #ebebe8;
+  --ink: #161618;
+  --muted: #6a6a70;
+  --line: rgba(22, 22, 24, .09);
+  --grid: #d9d9d5;
+  --accent: #161618;
   --on-accent: #ffffff;
-  --ok: #0e8a54;
-  --warn: #b86c00;
-  --bad: #c9382b;
+  --water: #0a8fa0;
+  --ok: #16834f;
+  --warn: #b26a00;
+  --bad: #cf3a2f;
   --on-state: #ffffff;
   color-scheme: light;
 }
@@ -86,9 +89,12 @@ button { border: 0; background: none; padding: 0; cursor: pointer; -webkit-tap-h
   flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px;
   padding: calc(8px + env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) 8px max(18px, env(safe-area-inset-left));
 }
-.title { min-width: 0; display: grid; text-align: left; border-radius: 10px; }
-.kicker { font-size: 11.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
-.title-name { font-size: 20px; font-weight: 650; letter-spacing: -.02em; line-height: 1.15; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.masthead { min-width: 0; display: flex; align-items: center; gap: 12px; }
+.title { min-width: 0; display: grid; gap: 1px; text-align: left; border-radius: 10px; }
+.kicker { font-size: 10.5px; font-weight: 500; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); line-height: 1.2; }
+.title-name { min-width: 0; display: flex; align-items: center; gap: 3px; font-size: 16px; font-weight: 600; letter-spacing: -.01em; line-height: 1.25; }
+.title-name > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chev { flex: none; width: 15px; height: 15px; fill: none; stroke: var(--muted); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .bar-actions { flex: none; display: flex; gap: 8px; }
 .icon-btn { flex: none; width: 40px; height: 40px; border-radius: 50%; background: var(--tile); display: grid; place-items: center; }
 .icon-btn svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
@@ -100,6 +106,29 @@ button { border: 0; background: none; padding: 0; cursor: pointer; -webkit-tap-h
 /* theme button: shows the sun in the dark and the moon in the light */
 [data-theme-btn] .i-moon, [data-theme-btn][data-dark="false"] .i-sun { display: none; }
 [data-theme-btn][data-dark="false"] .i-moon { display: block; }
+
+/* ---------- the Flo wordmark: one even line, f, then l running on into o ---------- */
+.mark { display: block; overflow: visible; color: var(--ink); }
+.mark path { fill: none; stroke: currentColor; stroke-width: 14; stroke-linecap: round; stroke-linejoin: round; }
+.brand { flex: none; display: flex; align-items: center; height: 30px; padding-right: 12px; border-right: 1px solid var(--line); font-size: 17px; font-weight: 700; }
+.brand .mark { height: 21px; width: auto; }
+
+/* ---------- the opening: the wordmark draws itself, holds, and gives way to the project ---------- */
+.intro { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: var(--bg); transition: opacity .5s cubic-bezier(.4, 0, .2, 1); }
+.intro.leaving { opacity: 0; pointer-events: none; }
+.intro-mark .mark { width: min(40vw, 200px); height: auto; animation: flo-settle .9s cubic-bezier(.2, .7, .2, 1) both; }
+.intro-mark .mark path { stroke-dasharray: 1 2; stroke-dashoffset: 1.02; animation: flo-draw .75s cubic-bezier(.65, 0, .35, 1) forwards; animation-delay: calc(.08s + var(--i) * .09s); }
+.intro.quick .intro-mark .mark path { animation-duration: .4s; animation-delay: calc(var(--i) * .04s); }
+.intro.leaving .intro-mark .mark { animation: none; opacity: 0; transform: scale(1.04); transition: opacity .35s ease, transform .5s cubic-bezier(.4, 0, .2, 1); }
+@keyframes flo-draw { to { stroke-dashoffset: 0; } }
+@keyframes flo-settle { from { opacity: 0; transform: translateY(6px) scale(.97); filter: blur(3px); } to { opacity: 1; transform: none; filter: none; } }
+/* behind it, the project waits slightly back and settles into place as the opening fades */
+.app { transition: opacity .55s ease, transform .7s cubic-bezier(.2, .7, .2, 1); }
+body.opening .app { opacity: 0; transform: scale(.985); }
+@media (prefers-reduced-motion: reduce) {
+  .intro-mark .mark, .intro-mark .mark path { animation: none; stroke-dashoffset: 0; }
+  body.opening .app { transform: none; }
+}
 
 /* ---------- the 3D space ---------- */
 .stage { flex: 1; min-height: 0; position: relative; overflow: hidden; }
@@ -151,7 +180,7 @@ button { border: 0; background: none; padding: 0; cursor: pointer; -webkit-tap-h
 .seg button { min-height: 32px; padding: 0 12px; border-radius: 999px; font-size: 12.5px; font-weight: 600; color: var(--muted); }
 .seg button[aria-checked="true"] { background: var(--tile-2); color: var(--ink); }
 .legend { display: flex; align-items: center; gap: 6px; min-height: 16px; padding-left: 6px; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.legend i { display: block; width: 76px; height: 5px; border-radius: 3px; background: linear-gradient(to right, var(--bad), var(--warn), var(--ok), var(--accent)); }
+.legend i { display: block; width: 76px; height: 5px; border-radius: 3px; background: linear-gradient(to right, var(--bad), var(--warn), var(--ok), var(--water)); }
 /* the colour scale, with its values marked underneath */
 .scale { position: relative; display: block; flex: none; width: 160px; height: 6px; margin-bottom: 12px; border-radius: 3px; }
 .scale b { position: absolute; top: 8px; transform: translateX(-50%); font-size: 10px; font-weight: 500; line-height: 1; }
@@ -317,6 +346,15 @@ button { border: 0; background: none; padding: 0; cursor: pointer; -webkit-tap-h
 .save-row input::placeholder { color: var(--muted); }
 .share-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .sheet .share-msg { min-height: 1.4em; font-size: 13px; overflow-wrap: anywhere; }
+/* the demo project: always there in the project menu */
+.demo { width: 100%; display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 12px; align-items: center; margin-top: 10px; padding: 12px 14px; border-radius: 16px; background: var(--tile-2); text-align: left; }
+.demo:active { transform: scale(.99); }
+.demo svg { width: 40px; height: 40px; padding: 8px; border-radius: 12px; background: var(--tile); fill: none; stroke: var(--water); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.demo b { display: block; font-size: 15px; font-weight: 600; }
+.demo span span { display: block; margin-top: 2px; font-size: 13px; line-height: 1.35; color: var(--muted); }
+/* a short note over the 3D space after something happens off screen */
+.toast { position: absolute; z-index: 3; left: 50%; top: 64px; transform: translateX(-50%); width: max-content; max-width: calc(100% - 32px); padding: 9px 14px; border-radius: 12px; background: var(--ink); color: var(--bg); font-size: 13.5px; text-align: center; box-shadow: 0 10px 30px -12px rgba(0, 0, 0, .5); }
+
 .saved { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; }
 .saved li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px; }
 .saved-load { display: grid; gap: 1px; min-height: 56px; padding: 8px 14px; border-radius: 14px; background: var(--tile-2); text-align: left; }
@@ -331,7 +369,10 @@ button { border: 0; background: none; padding: 0; cursor: pointer; -webkit-tap-h
   .bar { padding-top: calc(4px + env(safe-area-inset-top)); padding-bottom: 4px; }
   .bar .icon-btn { width: 36px; height: 36px; }
   .bar-actions { gap: 6px; }
-  .title-name { font-size: 18px; }
+  .title-name { font-size: 15px; }
+  .masthead { gap: 10px; }
+  .brand { padding-right: 10px; }
+  .brand .mark { height: 19px; }
   .hud { padding: 4px 0; border-radius: 12px; }
   .hud div { padding: 0 7px; }
   .hud dt { font-size: 9.5px; }
@@ -394,6 +435,7 @@ button { border: 0; background: none; padding: 0; cursor: pointer; -webkit-tap-h
   .report td.n, .report th.n { text-align: right; font-variant-numeric: tabular-nums; }
   .report .verdict { margin-top: 12pt; padding: 8pt 10pt; border: 1pt solid #000; font-weight: 600; }
   .report .fine { margin-top: 14pt; font-size: 9pt; color: #444; }
+  .report .mark { width: 18mm; height: auto; margin-bottom: 4pt; color: #000; }
   .report ul, .report ol { margin: 4pt 0 0; padding-left: 14pt; }
   .report li { margin-top: 2pt; }
 }

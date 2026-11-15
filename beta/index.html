@@ -3,15 +3,17 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#0a0e15" media="(prefers-color-scheme: dark)" />
-  <meta name="theme-color" content="#edf1f6" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#0c0c0d" media="(prefers-color-scheme: dark)" />
+  <meta name="theme-color" content="#f3f3f1" media="(prefers-color-scheme: light)" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="apple-mobile-web-app-title" content="Hazen 3D" />
-  <title>Hazen 3D — irrigation pipe network</title>
+  <meta name="apple-mobile-web-app-title" content="Flo" />
+  <title>Flo — irrigation pipe networks in 3D</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="apple-touch-icon.png" />
   <meta name="description" content="Build an irrigation pipe network in 3D and see live velocity and pressure in every pipe and fitting." />
-  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="styles.css?v=4" />
   <script type="importmap">
     { "imports": {
       "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.min.js",
@@ -20,12 +22,21 @@
   </script>
 </head>
 <body data-state="ok">
+  <!-- the opening: the wordmark draws itself, then gives way to the project -->
+  <div class="intro" data-intro aria-hidden="true">
+    <div class="intro-mark" data-intro-mark></div>
+  </div>
+
   <div class="app">
     <header class="bar">
-      <button type="button" class="title" data-project-open aria-label="Project: save, open and share">
-        <span class="kicker">Hazen 3D · Beta</span>
-        <span class="title-name" data-title>Untitled project</span>
-      </button>
+      <!-- the wordmark stands on its own; the project name sits beside it, past a hairline -->
+      <div class="masthead">
+        <span class="brand" data-mark role="img" aria-label="Flo">Flo</span>
+        <button type="button" class="title" data-project-open aria-label="Project: save, open and share">
+          <span class="kicker">Project</span>
+          <span class="title-name"><span data-title>Untitled</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5" /></svg></span>
+        </button>
+      </div>
       <div class="bar-actions">
         <button type="button" class="icon-btn" data-undo aria-label="Undo" disabled>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5v5h5" /><path d="M5.5 14a7 7 0 1 0 1.4-7.2L4 10" /></svg>
@@ -81,6 +92,7 @@
       </div>
 
       <p class="hint" data-hint hidden></p>
+      <p class="toast" data-toast role="status" hidden></p>
       <p class="fail" data-fail hidden>The 3D view could not start. It needs an internet connection to load, and a browser with WebGL.</p>
     </main>
 
@@ -153,7 +165,7 @@
     <p>An outlet's flow follows q = q₀ · (P / P₀)<sup>0.5</sup> and its throw r₀ · (P / P₀)<sup>0.4</sup>, from typical catalogue figures at the rated pressure P₀. Bubblers and drip emitters are pressure-compensating: they hold their flow from their minimum pressure upwards. The application rate shown for sprinklers is at head-to-head square spacing. A drip line also loses pressure along its own length.</p>
     <h3>What the colours mean</h3>
     <ul class="key">
-      <li><i style="--c:var(--accent)"></i><span><b>Pressure view:</b> blue is the full pump pressure, through green and amber to red where none is left. A pipe fades from one colour to the next as it loses pressure.</span></li>
+      <li><i style="--c:var(--water)"></i><span><b>Pressure view:</b> teal is the full pump pressure, through green and amber to red where none is left. A pipe fades from one colour to the next as it loses pressure.</span></li>
       <li><i style="--c:var(--ok)"></i><span><b>Velocity view, green:</b> 0.3 to 1.5 m/s, the working range.</span></li>
       <li><i style="--c:var(--warn)"></i><span><b>Amber:</b> slower than 0.3 m/s (pipe oversized) or faster than 1.5 m/s.</span></li>
       <li><i style="--c:var(--bad)"></i><span><b>Red:</b> faster than 2 m/s, or no pressure left.</span></li>
@@ -193,6 +205,11 @@
       <button type="button" class="btn" data-share="new">New project</button>
     </div>
     <p class="share-msg" data-share-msg aria-live="polite"></p>
+    <h3>Learn</h3>
+    <button type="button" class="demo" data-demo>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18h4l3-9 4 12 3-7h4" /></svg>
+      <span><b>Open the demo project</b><span>A villa garden: lawn rotors, shrub sprays, tree bubblers on a terrace and a hedge drip line, already sized and checked. Explore it, change it, break it.</span></span>
+    </button>
     <h3>Saved projects</h3>
     <ul class="saved" data-saved></ul>
   </dialog>
@@ -200,6 +217,9 @@
   <!-- printed / saved as PDF; hidden on screen -->
   <section class="report" data-report aria-hidden="true"></section>
 
-  <script type="module" src="app.js" onerror="document.querySelector('[data-fail]').hidden = false"></script>
+  <script src="intro.js?v=4"></script>
+  <!-- if the opening ever fails to clear itself, it never stands in the way for long -->
+  <script>setTimeout(() => { document.querySelector('[data-intro]')?.remove(); document.body.classList.remove('opening'); }, 4000);</script>
+  <script type="module" src="app.js?v=4" onerror="document.querySelector('[data-fail]').hidden = false"></script>
 </body>
 </html>

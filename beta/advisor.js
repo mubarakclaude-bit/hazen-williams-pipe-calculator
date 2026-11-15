@@ -1,4 +1,4 @@
-/* ---------- Hazen 3D: the advisor — sizes pipes, picks the pump, checks the design, lists the materials (no DOM) ---------- */
+/* ---------- Flo: the advisor — sizes pipes, picks the pump, checks the design, lists the materials (no DOM) ---------- */
 import { BAR, KINDS, MATERIALS, PUMPS, SIZES, V_GUIDE, V_HIGH, V_LOW, addPart, clamp, outletAt, pumpHead, rated, solve, velocity, wants } from './network.js';
 
 const LAST = SIZES[SIZES.length - 1];

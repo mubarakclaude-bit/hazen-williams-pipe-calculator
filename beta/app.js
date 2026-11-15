@@ -1,8 +1,9 @@
-/* ---------- Hazen 3D: build a pipe network in 3D, with live velocity and pressure on every part ---------- */
+/* ---------- Flo: build a pipe network in 3D, with live velocity and pressure on every part ---------- */
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { ARCS, BAR, FIELDS, GAPS, KINDS, MATERIALS, PUMPS, TURNS, V_GUIDE, V_HIGH, V_LOW, addPart, blank, clamp, removePart, sanitize, solve } from './network.js';
 import { autoSize, bill, check, zones } from './advisor.js';
+import { DEMO_NAME, demoProject } from './demo.js';
 
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const one = (s, root = document) => root.querySelector(s);
@@ -10,7 +11,7 @@ const all = (s, root = document) => [...root.querySelectorAll(s)];
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const TICK = 10;                   // ruler px per step, mirrors --tick in styles.css
 const STORE = 'hw3d-project', SAVED = 'hw3d-projects';
-const MAX_FIT = 60;                // past this the view stops zooming out and follows the newest part instead
+const MAX_FIT = 120;               // past this the view stops zooming out and follows the newest part instead
 
 const minus = (s) => s.replace('-', '−');
 const f2 = (n) => minus(Math.abs(n) < 100 ? n.toFixed(2) : n.toFixed(0));
@@ -18,6 +19,7 @@ const fBar = (n) => (n > 0 && n < 0.0005 ? 'under 0.001' : minus(n !== 0 && Math
 const trim = (n, dec = 1) => minus(String(Number(n.toFixed(dec))));
 const flow = (q) => (q >= 0.1 ? [f2(q), 'm³/h'] : [String(Math.round(q * 1000)), 'L/h']);   // small outlets read better in litres
 const flowText = (q) => flow(q).join(' ');
+const metres = (l) => (l < 1 ? `${Math.round(l * 100)} cm` : `${trim(l, 2)} m`);   // short pieces read better in centimetres
 
 // a shared link carries the whole project after the #
 const pack = (s) => btoa(Array.from(new TextEncoder().encode(s), (b) => String.fromCharCode(b)).join('')).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -64,7 +66,7 @@ function refresh({ typing } = {}) {
   if (sel.t === 'part' && !res.parts.has(sel.id)) sel = { t: 'src' };
   if (sel.t === 'end' && !res.ends.some((e) => e.id === sel.id && e.port === sel.port)) sel = { t: 'src' };
   try { localStorage.setItem(STORE, JSON.stringify(proj)); } catch {}
-  one('[data-title]').textContent = proj.name || 'Untitled project';
+  one('[data-title]').textContent = proj.name || 'Untitled';
   one('[data-undo]').disabled = !past.length;
   one('[data-hint]').hidden = proj.parts.length > 0;
   one('[data-advice-count]').hidden = !advice.count;
@@ -82,7 +84,7 @@ renderer?.setPixelRatio(Math.min(devicePixelRatio, 2));
 
 const scene = new THREE.Scene();
 scene.fog = new THREE.Fog(0x000000, 50, 200);
-const camera = new THREE.PerspectiveCamera(36, 1, 0.1, 2000);
+const camera = new THREE.PerspectiveCamera(36, 1, 0.02, 3000);
 const ISO = new THREE.Vector3(-0.45, 0.55, 0.72).normalize(), TOP = new THREE.Vector3(0, 1, 0.001).normalize();
 camera.position.copy(ISO).multiplyScalar(14);
 
@@ -90,7 +92,7 @@ const controls = new OrbitControls(camera, canvas);
 controls.enableDamping = !reduced;
 controls.dampingFactor = 0.14;
 controls.zoomToCursor = true;
-controls.minDistance = 2.5;
+controls.minDistance = 0.4;                     // close enough to look at a 5 cm nipple
 controls.maxDistance = 400;
 controls.maxPolarAngle = Math.PI * 0.94;
 // drag slides the view by default; the turn button swaps it with rotating
@@ -100,7 +102,7 @@ function dragTurns(on) {
 }
 dragTurns(false);
 
-scene.add(new THREE.HemisphereLight(0xffffff, 0x556070, 1.7));
+scene.add(new THREE.HemisphereLight(0xffffff, 0x5c5c60, 1.7));
 const sun = new THREE.DirectionalLight(0xffffff, 2.1);
 sun.position.set(-4, 10, 6);
 const fill = new THREE.DirectionalLight(0xffffff, 0.7);
@@ -122,16 +124,16 @@ const matColor = MATERIALS.map((m) => new THREE.Color(m.color));
 
 function readTheme() {
   const cs = getComputedStyle(document.body);
-  for (const k of ['bg', 'tile-2', 'ink', 'muted', 'grid', 'accent', 'ok', 'warn', 'bad']) theme[k] = new THREE.Color(cs.getPropertyValue(`--${k}`).trim());
+  for (const k of ['bg', 'tile-2', 'ink', 'muted', 'grid', 'accent', 'water', 'ok', 'warn', 'bad']) theme[k] = new THREE.Color(cs.getPropertyValue(`--${k}`).trim());
   scene.background = theme.bg;
   scene.fog.color = theme.bg;
-  halo.color = theme.accent;
+  halo.color = theme.ink;
   // pipe walls read as glass, and spray as water, on either background
   theme.glass = theme.ink.clone().lerp(theme.accent, 0.3);
-  theme.water = isDark() ? theme.accent.clone().lerp(new THREE.Color(0xffffff), 0.6) : theme.accent.clone();
+  theme.drop = isDark() ? theme.water.clone().lerp(new THREE.Color(0xffffff), 0.35) : theme.water.clone();
   themeBtn.dataset.dark = String(isDark());
   if (grid) { scene.remove(grid); grid.geometry.dispose(); grid.material.dispose(); }
-  grid = new THREE.GridHelper(400, 200, theme.grid, theme.grid);
+  grid = new THREE.GridHelper(480, 300, theme.grid, theme.grid);   // one square is a metre, near the pump
   grid.position.y = -0.5;
   scene.add(grid);
   buildPump();
@@ -168,7 +170,7 @@ function buildPump() {
   PUMP = 0.5 + 0.045 * pumpDrawn;
   pump.scale.setScalar(PUMP);
   const metal = (c, k = 1) => new THREE.MeshStandardMaterial({ color: c.clone().multiplyScalar(k), roughness: 0.55, metalness: 0.2 });
-  const grey = theme.muted, blue = theme.accent;
+  const grey = theme.muted, blue = theme.water;
   const box = (w, h, d, x, y, z, mat) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(x, y, z); return m; };
   pump.add(
     box(2.3, 0.1, 1, -1.1, -0.45, 0, metal(grey, 0.55)),               // base plate
@@ -200,7 +202,7 @@ let pulse = null;
 
 // red (none) → amber → green → blue (full pump pressure)
 function ramp(t) {
-  const stops = [theme.bad, theme.warn, theme.ok, theme.accent];
+  const stops = [theme.bad, theme.warn, theme.ok, theme.water];
   const x = Math.min(1, Math.max(0, t)) * 3, i = Math.min(2, Math.floor(x));
   return stops[i].clone().lerp(stops[i + 1], x - i);
 }
@@ -226,7 +228,7 @@ function pipeShapes(o) {
   shade(wall.geometry, tint(o.hin), tint(o.outs[0].h));
   wall.renderOrder = 2;
   if (o.q > 0) {
-    const c = solid ? theme.water.clone() : colourOf(o, (o.hin + o.outs[0].h) / 2);
+    const c = solid ? theme.drop.clone() : colourOf(o, (o.hin + o.outs[0].h) / 2);
     if (!solid && isDark()) c.lerp(WHITE, 0.4);          // lift the dots off a dark background
     streams.push({ p: a, d: o.f.d, u: o.f.u, w: crossed(o.f.d, o.f.u), len: o.len, r: o.r * 0.8, c, n: Math.min(360, Math.max(24, Math.round(o.len * (26 + 150 * o.r)))), speed: 0.25 + Math.min(o.v, 5) * 0.7 });
   }
@@ -310,9 +312,9 @@ function outletShapes(o, grow, outline) {
     const from = new THREE.Vector3(base.x, y, base.z), to = from.clone().addScaledVector(aim, o.reach);
     const hose = tube(from, to, 0.05 + g, outline || new THREE.MeshStandardMaterial({ color: HOSE, roughness: 0.7, transparent: !!buried, opacity: buried ? 0.4 : 1 }), 12);
     out.push(tube(base, from, 0.05 + g, body, 10), hose);
-    if (!outline && !buried) for (let i = 0; i < dripPoints(o); i++) out.push(ball(from.clone().lerp(to, (i + 0.5) / dripPoints(o)), 0.07, mat(theme.accent)));
+    if (!outline && !buried) for (let i = 0; i < dripPoints(o); i++) out.push(ball(from.clone().lerp(to, (i + 0.5) / dripPoints(o)), 0.07, mat(theme.water)));
   } else if (o.kind === 'spray' || o.kind === 'rotary') {
-    out.push(tube(base, up(h - 0.08), 0.1 + g, body, 18), tube(up(h - 0.08), up(h - 0.03), 0.125 + g, mat(DARK), 18), tube(up(h - 0.03), top, 0.055 + g, mat(o.kind === 'rotary' ? theme.accent : DARK), 12));
+    out.push(tube(base, up(h - 0.08), 0.1 + g, body, 18), tube(up(h - 0.08), up(h - 0.03), 0.125 + g, mat(DARK), 18), tube(up(h - 0.03), top, 0.055 + g, mat(o.kind === 'rotary' ? theme.water : DARK), 12));
   } else if (o.kind === 'rotor') {
     out.push(tube(base, up(h - 0.12), 0.14 + g, body, 20), tube(up(h - 0.12), top, 0.1 + g, mat(DARK), 18));
   } else if (o.kind === 'impact') {
@@ -326,7 +328,7 @@ function outletShapes(o, grow, outline) {
     if (!outline) o.barrel = barrel;
     out.push(tube(base, top, 0.07 + g, body, 14), ball(top, 0.1 + g, body), barrel);
   } else if (o.kind === 'micro') {
-    out.push(tube(base, top, 0.03 + g, body, 10), ball(top, 0.06 + g, mat(theme.accent)));
+    out.push(tube(base, top, 0.03 + g, body, 10), ball(top, 0.06 + g, mat(theme.water)));
   } else if (o.kind === 'bubbler') {
     out.push(tube(base, up(h - 0.05), 0.06 + g, body, 14), tube(up(h - 0.05), top, 0.12 + g, mat(DARK), 18));
   } else {
@@ -337,14 +339,14 @@ function outletShapes(o, grow, outline) {
   }
   return out;
 }
-const dripPoints = (o) => Math.min(14, Math.max(3, Math.round(o.reach / 0.45)));   // drippers drawn along a line; the real count is in the numbers
+const dripPoints = (o) => Math.min(20, Math.max(3, Math.round(o.reach / 0.9)));   // drippers drawn along a line; the real count is in the numbers
 
 // the ground an outlet wets, drawn to the same compressed scale as the pipes, with its radius marked
 function wetted(o) {
   const dev = KINDS[o.kind].dev, out = [];
   if (o.dev.q <= 0) return out;
-  const wash = () => new THREE.MeshBasicMaterial({ color: theme.accent, transparent: true, opacity: 0.15, depthWrite: false, side: THREE.DoubleSide });
-  const edge = () => new THREE.MeshBasicMaterial({ color: theme.accent, transparent: true, opacity: 0.6, depthWrite: false, side: THREE.DoubleSide });
+  const wash = () => new THREE.MeshBasicMaterial({ color: theme.water, transparent: true, opacity: 0.15, depthWrite: false, side: THREE.DoubleSide });
+  const edge = () => new THREE.MeshBasicMaterial({ color: theme.water, transparent: true, opacity: 0.6, depthWrite: false, side: THREE.DoubleSide });
   const lay = (mesh, x, z) => { mesh.rotation.x = -Math.PI / 2; mesh.position.set(x, o.ground, z); mesh.renderOrder = 1; return mesh; };
   if (dev.line) {
     const strip = new THREE.Mesh(new THREE.PlaneGeometry(o.reach, 0.5), wash());
@@ -358,7 +360,7 @@ function wetted(o) {
     lay(new THREE.Mesh(new THREE.RingGeometry(r - 0.035, r, 64, 1, a0 - arc / 2, arc), edge()), o.base[0], o.base[2]));
   // the radius line that the readout's "r" refers to
   const from = new THREE.Vector3(o.base[0], o.ground + 0.01, o.base[2]), to = from.clone().addScaledVector(flat(a0), r);
-  out.push(new THREE.Line(new THREE.BufferGeometry().setFromPoints([from, to]), new THREE.LineBasicMaterial({ color: theme.accent, transparent: true, opacity: 0.8 })));
+  out.push(new THREE.Line(new THREE.BufferGeometry().setFromPoints([from, to]), new THREE.LineBasicMaterial({ color: theme.water, transparent: true, opacity: 0.8 })));
   return out;
 }
 
@@ -370,7 +372,7 @@ const points = (count, size, colours) => {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(count * 3), 3));
   if (colours) geo.setAttribute('color', new THREE.BufferAttribute(colours, 3));
-  const p = new THREE.Points(geo, new THREE.PointsMaterial({ size, map: dropTex, color: colours ? 0xffffff : theme.water, vertexColors: !!colours, transparent: true, opacity: 0.95, depthWrite: false }));
+  const p = new THREE.Points(geo, new THREE.PointsMaterial({ size, map: dropTex, color: colours ? 0xffffff : theme.drop, vertexColors: !!colours, transparent: true, opacity: 0.95, depthWrite: false }));
   p.frustumCulled = false;
   p.renderOrder = 3;
   scene.add(p);
@@ -574,13 +576,13 @@ function rebuild() {
   // every open end is an outlet, and the place the next part connects
   for (const e of res.ends) {
     const on = sel.t === 'end' && sel.id === e.id && sel.port === e.port;
-    const dot = new THREE.Mesh(new THREE.SphereGeometry(on ? 0.22 : 0.17, 18, 12), new THREE.MeshBasicMaterial({ color: on ? theme.accent : stateColor(e.state) }));
+    const dot = new THREE.Mesh(new THREE.SphereGeometry(on ? 0.22 : 0.17, 18, 12), new THREE.MeshBasicMaterial({ color: on ? theme.ink : stateColor(e.state) }));
     dot.position.copy(V(e.at));
     net.add(dot);
     if (on) pulse = dot;
     const pour = pourOf(e);
     if (pour) {                                           // the puddle where the poured water lands
-      const puddle = new THREE.Mesh(new THREE.CircleGeometry(0.3 + 0.12 * Math.min(e.v, 4), 32), new THREE.MeshBasicMaterial({ color: theme.accent, transparent: true, opacity: 0.2, depthWrite: false, side: THREE.DoubleSide }));
+      const puddle = new THREE.Mesh(new THREE.CircleGeometry(0.3 + 0.12 * Math.min(e.v, 4), 32), new THREE.MeshBasicMaterial({ color: theme.water, transparent: true, opacity: 0.2, depthWrite: false, side: THREE.DoubleSide }));
       puddle.rotation.x = -Math.PI / 2;
       puddle.position.set(...pour.land);
       puddle.renderOrder = 1;
@@ -588,7 +590,7 @@ function rebuild() {
     }
   }
   if (sel.t === 'src') {
-    const ring = new THREE.Mesh(new THREE.RingGeometry(1.5 * PUMP + 0.12, 1.5 * PUMP + 0.19, 64), new THREE.MeshBasicMaterial({ color: theme.accent, side: THREE.DoubleSide }));
+    const ring = new THREE.Mesh(new THREE.RingGeometry(1.5 * PUMP + 0.12, 1.5 * PUMP + 0.19, 64), new THREE.MeshBasicMaterial({ color: theme.ink, side: THREE.DoubleSide }));
     ring.rotation.x = -Math.PI / 2;
     ring.position.set(-1.1 * PUMP, -0.49, 0);
     net.add(ring);
@@ -742,7 +744,7 @@ function framing(dir) {
     center.addScaledVector(p.setFromMatrixColumn(eye.matrixWorld, 0), (x0 + x1) / 2 * tall * eye.aspect).addScaledVector(p.setFromMatrixColumn(eye.matrixWorld, 1), (y0 + y1) / 2 * tall);
     dist *= Math.max((x1 - x0) / 2, (y1 - y0) / 2, 0.02) / 0.8;      // leave a margin for the readouts and buttons round the edge
   }
-  return { center, dist: Math.max(dist, 6) };
+  return { center, dist: Math.max(dist, 2) };
 }
 // frame the whole network; once it is too big for that, keep the newest part in view instead
 function fit(focus, instant) {
@@ -768,7 +770,7 @@ function legend() {
   // a scale bar with its values marked, and what the wall above the pipes stands for
   const bar = (css, marks, unit) => `<span class="scale" style="background:${css}">${marks.map(([at, text]) => `<b style="left:${at}%">${text}</b>`).join('')}</span><span>${unit}</span>`;
   const top = topBar(), walls = profile ? '<span class="wall">wall height = ' : '';
-  one('[data-legend]').innerHTML = mode === 'pressure' ? `${bar('linear-gradient(to right, var(--bad), var(--warn), var(--ok), var(--accent))', [[0, '0'], [50, f2(top / 2)], [100, f2(top)]], 'bar')}${walls && `${walls}pressure</span>`}`
+  one('[data-legend]').innerHTML = mode === 'pressure' ? `${bar('linear-gradient(to right, var(--bad), var(--warn), var(--ok), var(--water))', [[0, '0'], [50, f2(top / 2)], [100, f2(top)]], 'bar')}${walls && `${walls}pressure</span>`}`
     : mode === 'velocity' ? `${bar(`linear-gradient(to right, ${V_STOPS().map(([v, c]) => `#${c.getHexString()} ${v / V_TOP * 100}%`).join(', ')})`, [[0, '0'], [V_LOW / V_TOP * 100, V_LOW], [V_GUIDE / V_TOP * 100, V_GUIDE], [V_HIGH / V_TOP * 100, '2'], [100, V_TOP]], 'm/s')}${walls && `${walls}velocity · line = ${V_GUIDE} m/s</span>`}`
     : [...new Set(res.order.filter((o) => o.kind === 'pipe').map((o) => o.m))].map((m) => dot(MATERIALS[m].color, MATERIALS[m].short)).join('');
 }
@@ -804,7 +806,7 @@ const presets = one('[data-presets]'), choices = one('[data-choices]'), tabsEl =
 
 // the tabs offered for the current selection; getters look the part up fresh, since undo replaces the project
 function tabsFor() {
-  const num = (key, k, obj) => ({ key, k, panel: 'num', f: FIELDS[key], get: () => obj()[key], set: (n) => { obj()[key] = clamp(key, n); }, text: () => `${trim(obj()[key], FIELDS[key].dec)} ${FIELDS[key].unit}` });
+  const num = (key, k, obj) => ({ key, k, panel: 'num', f: FIELDS[key], get: () => obj()[key], set: (n) => { obj()[key] = clamp(key, n); }, text: () => (key === 'l' ? metres(obj().l) : `${trim(obj()[key], FIELDS[key].dec)} ${FIELDS[key].unit}`) });
   const choice = (key, k, obj, options) => ({ key, k, panel: 'choice', options, get: () => obj()[key], set: (v) => { obj()[key] = v; }, text: () => options.find((o) => o.v === obj()[key])?.short ?? '' });
   // a water outlet can only go on an end that is still open
   const tail = [{ key: 'add', k: 'Connect', panel: 'add', text: () => '+ Part' }, ...(isOpen(attachAt()) ? [{ key: 'out', k: 'Water', panel: 'out', text: () => '+ Outlet' }] : [])];
@@ -1129,6 +1131,32 @@ one('[data-save-form]').addEventListener('submit', (e) => {
   refresh();
   say(at >= 0 ? `Updated “${proj.name}”.` : `Saved “${proj.name}”.`);
 });
+// before the project is replaced, put unsaved work in the saved list, so opening the demo or a new project never loses it
+function keep() {
+  if (!proj.parts.length || proj.name === DEMO_NAME) return null;
+  const list = readSaved(), copy = JSON.parse(JSON.stringify(proj));
+  if (list.some((s) => JSON.stringify(s) === JSON.stringify(copy))) return null;
+  copy.name ||= `Untitled, ${new Date().toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}`;
+  const at = list.findIndex((s) => s.name === copy.name);
+  if (at >= 0) list[at] = copy; else list.unshift(copy);
+  writeSaved(list);
+  return copy.name;
+}
+let toastTimer;
+function toast(text) {
+  const el = one('[data-toast]');
+  el.textContent = text;
+  el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.hidden = true; }, 4200);
+}
+one('[data-demo]').addEventListener('click', () => {
+  const kept = keep();
+  load(demoProject());
+  projectSheet.close();
+  toast(kept ? `Demo open. Your work is saved as “${kept}”.` : 'Demo open. Tap any part to see how it works.');
+});
+
 function load(next) {
   edit('open', () => { proj = sanitize(next); sel = { t: 'src' }; tabFor.src = proj.parts.length ? 'pump' : 'add'; });
   nameInput.value = proj.name;
@@ -1236,7 +1264,7 @@ function markings(g) {
     }
   };
   // pipes carry their size, outlets their name and reach; fittings just the number, the table has the rest
-  const words = (o) => (o.kind === 'pipe' ? `${o.d} mm × ${o.part.l} m` : o.dev ? `${KINDS[o.kind].short}${o.dev.n ? ` ${o.part.dl} m` : ` r ${o.dev.r.toFixed(1)} m`}` : '');
+  const words = (o) => (o.kind === 'pipe' ? `${o.d} mm × ${metres(o.part.l)}` : o.dev ? `${KINDS[o.kind].short}${o.dev.n ? ` ${o.part.dl} m` : ` r ${o.dev.r.toFixed(1)} m`}` : '');
   mark([-1.1 * PUMP, 0.3 * PUMP, 0], 'P', `${res.sum.pump.name} pump`);
   // pipes and outlets get first pick of the space, fittings fill in after
   const numbered = res.order.map((o, i) => [o, i + 1]);
@@ -1249,15 +1277,16 @@ function fillReport() {
   const { sum } = res;
   const row = (k, v) => `<tr><th>${k}</th><td class="n">${v}</td></tr>`;
   const shot = drawing();
-  const size = (o) => (o.kind === 'pipe' ? `${o.d} mm ${MATERIALS[o.m].short}, ${o.part.l} m` : o.dev ? o.dev.size.name : `${o.d} mm`);
+  const size = (o) => (o.kind === 'pipe' ? `${o.d} mm ${MATERIALS[o.m].short}, ${metres(o.part.l)}` : o.dev ? o.dev.size.name : `${o.d} mm`);
   const both = (o, fn) => o.outs.map(fn).join(' / ');
   const no = new Map(res.order.map((o, i) => [o, i + 1]));
   const devs = res.order.filter((o) => o.dev);
   const { need, list } = advice, order = bill(proj, res), turns = need && !need.ok ? zones(proj) : undefined;
   const wets = (d) => (d.n ? `${d.n} drippers, ${d.perM.toFixed(1)} L/h per m` : `r ${d.r.toFixed(1)} m${d.arc < 360 ? `, ${d.arc}°` : ''} (${d.area.toFixed(0)} m²)`);
   one('[data-report]').innerHTML = `
+    ${window.floMark ? window.floMark('mark') : ''}
     <h1>Pipe network${proj.name ? ` — ${esc(proj.name)}` : ''}</h1>
-    <p class="meta">Hazen–Williams · ${new Date().toLocaleDateString(undefined, { dateStyle: 'long' })}</p>
+    <p class="meta">Flo · Hazen–Williams · ${new Date().toLocaleDateString(undefined, { dateStyle: 'long' })}</p>
     ${shot ? `<img alt="" src="${shot}" /><p class="cap">Schematic, not to scale. Numbers match the tables below; P is the pump. Shaded ground is what each outlet wets.</p>` : ''}
     <h2>Summary</h2>
     <table>${row('Pump', `${sum.pump.name} (${sum.pump.kw} kW), ${sum.pump.out} mm (${sum.pump.inch}) delivery`)}${row(sum.demand ? 'Flow the outlets take' : 'Design flow', `${f2(sum.q)} m³/h (${(sum.q / 3.6).toFixed(2)} L/s)`)}${row('Pressure at the pump at that flow', `${f2(sum.p)} bar`)}${need ? row('Pump duty for rated pressure at every outlet', `${flowText(need.q)} at ${f2(need.bar)} bar — this pump ${need.ok ? 'meets it' : 'does not meet it'}`) : ''}${row('Pipe', `${sum.pipes} runs, ${trim(sum.pipeLen)} m`)}${row('Fittings', sum.fittings)}${sum.demand ? row('Water outlets', devs.length) : ''}${sum.lowest ? row(sum.demand ? 'Lowest outlet pressure' : 'Lowest open-end pressure', `${f2(sum.lowest.bar)} bar${sum.lowest.title ? ` (${sum.lowest.title})` : ''}`) : row('Outlets', 'none: every end is capped')}${sum.fastest ? row('Fastest pipe', `${f2(sum.fastest.v)} m/s (${sum.fastest.title})`) : ''}</table>
@@ -1282,7 +1311,7 @@ const local = ['localhost', '127.0.0.1', ''].includes(location.hostname);
 projectSheet.addEventListener('click', async (e) => {
   const how = e.target.closest('[data-share]')?.dataset.share;
   if (!how) return;
-  if (how === 'new') { load(blank()); projectSheet.close(); return; }
+  if (how === 'new') { keep(); load(blank()); projectSheet.close(); return; }
   if (how === 'pdf') { fillReport(); projectSheet.close(); setTimeout(() => window.print(), 80); return; }
   const link = `${location.origin}${location.pathname}#p=${pack(JSON.stringify(proj))}`;
   try {
@@ -1292,7 +1321,7 @@ projectSheet.addEventListener('click', async (e) => {
 });
 
 /* ================= go ================= */
-one('[data-hint]').textContent = 'Water starts at the pump. Add the first pipe below.';
+one('[data-hint]').textContent = 'Water starts at the pump. Add the first pipe below, or open the demo from the project menu.';
 try { fold(localStorage.getItem(FOLD) === 'min' && proj.parts.length > 0); } catch { fold(false); }
 readTheme();
 refresh();
@@ -1341,4 +1370,13 @@ if (renderer) {
     }
   };
   requestAnimationFrame(frame);
+
+  // as the opening fades, the camera eases in onto the network
+  addEventListener('flo:start', () => {
+    const view = framing(ISO);
+    camera.position.copy(view.center).addScaledVector(TOP.clone().lerp(ISO, 0.7).normalize(), view.dist * 1.35);
+    controls.target.copy(view.center);
+    fly(view.center, view.dist, ISO);
+    flight.ms = reduced ? 0 : 1100;
+  });
 }
